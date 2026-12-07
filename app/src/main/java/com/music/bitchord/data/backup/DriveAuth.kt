@@ -29,9 +29,12 @@ import kotlin.coroutines.resumeWithException
  * consent screen is the system's. Google refuses OAuth inside embedded
  * WebViews in any case.
  *
- * The one scope asked for is `drive.appdata` — a folder only this app can see,
+ * Backup asks only for `drive.appdata` — a folder only this app can see,
  * which the listener can size up and delete from Drive's "Manage apps", and
  * nothing else in their Drive. It is the same arrangement WhatsApp uses.
+ * The music library asks separately for `drive.readonly`, so connecting one
+ * never silently grants the other: Play services treats each request as an
+ * incremental authorization and only prompts for scopes not already held.
  *
  * Once granted, [authorize] hands back a fresh token without any UI, which is
  * what lets the scheduled backup run with the app closed. When it can't — the
@@ -40,7 +43,16 @@ import kotlin.coroutines.resumeWithException
  */
 object DriveAuth {
 
-    private const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+    /** The hidden app folder the backup writes to. */
+    const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+
+    /**
+     * Read-only access to the listener's own Drive, for the music library.
+     * Deliberately not the broader `drive` scope: BitChord only ever lists and
+     * downloads, so the narrower grant is the whole of what it needs.
+     */
+    const val SCOPE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
+
     private const val ACCOUNT_TYPE = "com.google"
 
     sealed interface Outcome {
@@ -60,10 +72,20 @@ object DriveAuth {
      * With [account] null the sheet lets the listener pick from every account
      * on the phone; with it set, the grant is looked up for that one only, so
      * a phone with two Google accounts never quietly backs up into the other.
+     *
+     * [scopes] is what this caller needs. Passing a scope the account has not
+     * granted is an incremental authorization: Play services asks only for
+     * that scope, leaves every grant already held in place, and returns a
+     * token covering it. Backup and the music library each pass their own
+     * scope so neither depends on the other having been connected first.
      */
-    suspend fun authorize(context: Context, account: String?): Outcome {
+    suspend fun authorize(
+        context: Context,
+        account: String?,
+        scopes: Set<String> = setOf(SCOPE_APPDATA),
+    ): Outcome {
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(SCOPE_APPDATA)))
+            .setRequestedScopes(scopes.map(::Scope))
             .apply { if (account != null) setAccount(Account(account, ACCOUNT_TYPE)) }
             .build()
         val result = Identity.getAuthorizationClient(context).authorize(request).await()

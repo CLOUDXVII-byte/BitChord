@@ -33,7 +33,7 @@ import com.music.bitchord.ui.replay.ReplayStoryPage
 
 /**
  * The phone's folders, drawn as a list under the Replay cards: Downloads and
- * Local Music, the song cache when Settings has it shown, and the two remote
+ * Local Music, the song cache when Settings has it shown, and the remote
  * libraries it can reach.
  */
 @Composable
@@ -43,6 +43,7 @@ fun libraryLinks(): List<LibraryLink> {
     val smbShare by AppSettings.smbShare.collectAsStateWithLifecycle()
     val showCacheFolder by AppSettings.showCacheFolder.collectAsStateWithLifecycle()
     val spotifyConnected by AppSettings.spotifySpdcToken.collectAsStateWithLifecycle()
+    val driveLibrary by com.music.bitchord.data.drive.DriveLibrary.settings.collectAsStateWithLifecycle()
     fun link(title: String, subtitle: String, browseId: String, icon: ImageVector = deviceFolderIcon(browseId) ?: Icons.Rounded.Cloud) = LibraryLink(
         item = ShelfItem(
             title = title,
@@ -82,6 +83,12 @@ fun libraryLinks(): List<LibraryLink> {
             stringResource(R.string.smb_subtitle),
             com.music.bitchord.data.smb.SmbConfig.BROWSE_ID,
         ).takeIf { smbHost.isNotBlank() && smbShare.isNotBlank() },
+        // The tracks a completed scan indexed out of the chosen Drive folders.
+        link(
+            stringResource(R.string.drive_library),
+            stringResource(R.string.drive_library_subtitle),
+            com.music.bitchord.data.drive.DriveLibraryConfig.BROWSE_ID,
+        ).takeIf { driveLibrary.folders.isNotEmpty() && !driveLibrary.needsSignIn },
         // Only while signed in to Spotify in Settings → Accounts; it opens that
         // account's playlists rather than a browse page.
         link(
@@ -129,6 +136,7 @@ fun deviceFolderIcon(browseId: String): ImageVector? = when (browseId) {
     CACHE_FOLDER_BROWSE_ID -> Icons.Rounded.Storage
     com.music.bitchord.data.webdav.WebDavConfig.BROWSE_ID -> Icons.Rounded.Cloud
     com.music.bitchord.data.smb.SmbConfig.BROWSE_ID -> Icons.Rounded.Lan
+    com.music.bitchord.data.drive.DriveLibraryConfig.BROWSE_ID -> Icons.Rounded.Cloud
     else -> null
 }
 

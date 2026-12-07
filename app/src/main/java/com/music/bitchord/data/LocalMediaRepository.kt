@@ -326,6 +326,7 @@ object LocalMediaRepository {
                 localDateAddedSeconds = cursor.getLong(dateAdded),
                 localDateModifiedSeconds = cursor.getLong(dateModified),
                 trackNumber = trackNumber,
+                downloadFormat = name.substringAfterLast('.', "").takeIf { it.isNotBlank() },
             )
         }
     }
@@ -564,6 +565,7 @@ object LocalMediaRepository {
             localDateAddedSeconds = scanned?.dateAddedSeconds,
             localDateModifiedSeconds = scanned?.dateModifiedSeconds,
             trackNumber = trackNumber,
+            downloadFormat = fileName.substringAfterLast('.', "").takeIf { it.isNotBlank() },
         )
     }
 

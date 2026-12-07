@@ -2,6 +2,7 @@ package com.music.bitchord.data.listentogether
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * The party server's wire format, one-for-one.
@@ -143,6 +144,16 @@ data class PartyPreview(
     val maxMembers: Int = 5,
     val isFull: Boolean = false,
     val members: List<PartyPreviewMember> = emptyList(),
+    /**
+     * The server that answered the lookup, when this app performed it.
+     *
+     * Local only: the preview endpoint does not send it. A code is only
+     * meaningful on the server that minted it, so the join that follows has
+     * to go back to the same one even when the device's preferred server has
+     * changed in between.
+     */
+    @Transient
+    val serverUrl: String? = null,
 )
 
 @Serializable

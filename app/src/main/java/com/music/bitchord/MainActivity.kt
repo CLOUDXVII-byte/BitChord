@@ -179,6 +179,8 @@ import com.music.bitchord.ui.components.SpotifyImportAlert
 import com.music.bitchord.ui.screens.WearOsScreen
 import com.music.bitchord.ui.screens.DriveBackupScreen
 import com.music.bitchord.ui.screens.DriveDevicesScreen
+import com.music.bitchord.ui.screens.DriveFolderPickerScreen
+import com.music.bitchord.ui.screens.DriveLibraryScreen
 import com.music.bitchord.ui.screens.DriveBackupAlerts
 import com.music.bitchord.ui.screens.DriveBackupAlertsHost
 import com.music.bitchord.ui.screens.AccountAndScrobblingScreen
@@ -1052,6 +1054,11 @@ private fun BitChordApp(
     val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
     val webdavUrl by AppSettings.webdavUrl.collectAsStateWithLifecycle()
     val smbHost by AppSettings.smbHost.collectAsStateWithLifecycle()
+    // The Drive library's account and its last index, for the Library page's
+    // Drive pill and for the folder that opens `local:drive`.
+    val driveLibrary by com.music.bitchord.data.drive.DriveLibrary.settings.collectAsStateWithLifecycle()
+    val driveTracks by com.music.bitchord.data.drive.DriveLibrary.tracks.collectAsStateWithLifecycle()
+    val driveLabel = stringResource(R.string.drive_library)
     val librarySort by AppSettings.librarySort.collectAsStateWithLifecycle()
     // The releases those files were asked for as — read here rather than in the
     // page so the Downloads folder recomposes when one is added, the same way it
@@ -3221,6 +3228,7 @@ private fun BitChordApp(
                                 onChooseSourceQuality = { choosingSourceQuality = it },
                                 onEditWebDav = { showWebDavEditor = true },
                                 onEditSmb = { showSmbEditor = true },
+                                onOpenDriveLibrary = { navigator.push(AppRoute.DriveLibrary) },
                                 onConfirmJioSaavn = { confirmJioSaavn = true },
                             )
                         } else if (pageRoute == AppRoute.Downloads) {
@@ -3242,6 +3250,16 @@ private fun BitChordApp(
                             DriveDevicesScreen(
                                 contentPadding = listPadding,
                                 onConfirmRestore = { driveAlerts.restore = it },
+                                onDone = { navigator.pop() },
+                            )
+                        } else if (pageRoute == AppRoute.DriveLibrary) {
+                            DriveLibraryScreen(
+                                contentPadding = listPadding,
+                                onOpenFolders = { navigator.push(AppRoute.DriveFolders) },
+                            )
+                        } else if (pageRoute == AppRoute.DriveFolders) {
+                            DriveFolderPickerScreen(
+                                contentPadding = listPadding,
                                 onDone = { navigator.pop() },
                             )
                         } else if (pageRoute == AppRoute.ListenTogether) {
@@ -3299,6 +3317,7 @@ private fun BitChordApp(
                                     navigator.push(AppRoute.Replay)
                                 },
                                 onDriveBackup = { navigator.push(AppRoute.DriveBackup) },
+                                onDriveLibrary = { navigator.push(AppRoute.DriveLibrary) },
                                 onLyricsSources = { showLyricsSources = true },
                                 onTranslationLanguage = { showTranslationLanguage = true },
                                 onSources = { navigator.push(AppRoute.Sources) },
@@ -3901,6 +3920,24 @@ private fun BitChordApp(
                                 contentPadding = listPadding,
                                 links = libraryLinks(),
                                 deviceItems = libraryDeviceItems(downloadedReleases) + localPlaylistItems,
+                                driveConnected = driveLibrary.connected &&
+                                    !driveLibrary.needsSignIn &&
+                                    driveLibrary.folders.isNotEmpty(),
+                                driveTracks = driveTracks,
+                                onDriveSongClick = { songs, index ->
+                                    playFrom(
+                                        songs,
+                                        index,
+                                        QueueSource(
+                                            driveLabel,
+                                            PlaybackSourceType.BROWSE,
+                                            com.music.bitchord.data.drive.DriveLibraryConfig.BROWSE_ID,
+                                        ),
+                                        boundedContext = true,
+                                    )
+                                },
+                                onDriveSongLongPress = openSongMenu,
+                                onManageDrive = { navigator.push(AppRoute.DriveLibrary) },
                             )
                         }
                     }
@@ -4003,6 +4040,8 @@ private fun BitChordApp(
                         AppRoute.WearOs -> stringResource(R.string.wear_os_page_title)
                         AppRoute.DriveBackup -> stringResource(R.string.drive_backup_title)
                         AppRoute.DriveDevices -> stringResource(R.string.drive_devices_title)
+                        AppRoute.DriveLibrary -> stringResource(R.string.drive_library_title)
+                        AppRoute.DriveFolders -> stringResource(R.string.drive_folders_title)
                         AppRoute.Equalizer -> stringResource(R.string.equalizer)
                         AppRoute.Settings -> stringResource(R.string.settings)
                         is AppRoute.SettingsSection -> stringResource(route.category.title)

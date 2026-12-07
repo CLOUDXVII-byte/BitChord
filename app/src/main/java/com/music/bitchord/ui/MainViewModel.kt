@@ -13,6 +13,7 @@ import com.music.bitchord.auth.sessionId
 import com.music.bitchord.auth.adjacentProfile
 import com.music.bitchord.data.AppUpdateChecker
 import com.music.bitchord.data.LocalMediaRepository
+import com.music.bitchord.data.library.LibraryCatalog
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.TopPicks
@@ -1626,6 +1627,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            // A scan finishing while the Drive page is open swaps the page's
+            // tracks for the new index, rather than leaving it on the old one
+            // until it is reopened.
+            com.music.bitchord.data.drive.DriveLibrary.tracks.drop(1).collect {
+                reloadRemoteDetail(com.music.bitchord.data.drive.DriveLibraryConfig.BROWSE_ID)
+            }
+        }
+        viewModelScope.launch {
             combine(
                 AppSettings.smbHost,
                 AppSettings.smbShare,
@@ -2376,23 +2385,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Reads the Local Music folder for the Library source. Re-read on every
-     * switch to it, so files added since — or a permission granted since —
-     * are in the next answer; the last list stays up meanwhile.
+     * Reads every library the listener has connected for the Library source:
+     * the device, Drive, WebDAV and SMB. Re-read on every switch to it, so
+     * files added since — or a permission granted since — are in the next
+     * answer; the last list stays up meanwhile.
      */
     fun loadLibrarySongs() {
         viewModelScope.launch {
             val context = getApplication<Application>()
-            _librarySongs.value = if (!LocalMediaRepository.hasStoragePermission(context)) {
-                UiState.Error(text(R.string.storage_required_read))
-            } else {
-                runCatching { LocalMediaRepository.getLocalMusic(context) }.fold(
-                    onSuccess = { songs ->
-                        if (songs.isEmpty()) UiState.Error(text(R.string.no_local_audio_found))
-                        else UiState.Success(songs)
-                    },
-                    onFailure = { UiState.Error(text(R.string.no_local_audio_found)) },
-                )
+            val songs = runCatching { LibraryCatalog.refreshNow(context) }.getOrDefault(emptyList())
+            _librarySongs.value = when {
+                songs.isNotEmpty() -> UiState.Success(songs)
+                !LocalMediaRepository.hasStoragePermission(context) ->
+                    UiState.Error(text(R.string.storage_required_read))
+                else -> UiState.Error(text(R.string.no_local_audio_found))
             }
         }
     }
@@ -2855,6 +2861,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             RemoteLibrary(
                 R.string.smb_empty,
                 com.music.bitchord.data.smb.SmbRepository::getSongs,
+            )
+        com.music.bitchord.data.drive.DriveLibraryConfig.BROWSE_ID ->
+            RemoteLibrary(
+                R.string.drive_library_empty,
+                com.music.bitchord.data.drive.DriveLibrary::songs,
             )
         else -> null
     }

@@ -446,6 +446,41 @@ object ListenTogether {
         }
     }
 
+    /**
+     * Whether a lookup should try the other known server. A 404 is a valid
+     * answer from a healthy server, so it is not an idle-health fallback, but
+     * a code may have been minted on the default server while this install is
+     * pointed at a custom one (or the reverse).
+     */
+    private fun isLookupFallbackEligible(error: Throwable): Boolean =
+        isEligibleForFallback(error) ||
+            (error as? PartyException)?.let {
+                it.statusCode == 404 && it.code == "no_such_party"
+            } == true
+
+    /**
+     * Servers a code may have been minted on when this build's default and the
+     * other phone's build disagree.
+     *
+     * The official app and a locally built test APK can carry different
+     * `LISTEN_TOGETHER_SERVER` values. A party code is only meaningful on the
+     * server that created it, so both known deployments are tried before the
+     * join reports that the code does not exist.
+     */
+    private val wellKnownPartyServers = listOf(
+        "https://api.bitchord.kushagrasingh.in",
+        "https://bitchord-listen-together.onrender.com",
+    )
+
+    /** The other servers a code could live on, nearest first. */
+    private fun alternateServerBases(primary: String): List<String> {
+        val primaryBase = normalizeServerBase(primary)
+        return (listOf(defaultServer, _customServer.value) + wellKnownPartyServers)
+            .map(::resolveHttpBase)
+            .distinctBy(::normalizeServerBase)
+            .filter { it.isNotBlank() && normalizeServerBase(it) != primaryBase }
+    }
+
     const val CUSTOM_SERVER_TIMEOUT_MS = 6_000L
     const val DEFAULT_SERVER_TIMEOUT_MS = 30_000L
 
@@ -889,14 +924,33 @@ object ListenTogether {
      * require target-first transactional semantics and recovery guarantees
      * that are intentionally not part of this API.
      */
-    suspend fun joinParty(code: String, nickname: String = nickname()): Result<String> = switchMutex.withLock {
-        val targetServer = resolveHttpBase(effectiveIdleServerBase())
-        runCatching {
+    suspend fun joinParty(
+        code: String,
+        nickname: String = nickname(),
+        server: String? = null,
+    ): Result<String> = switchMutex.withLock {
+        val targetServer = resolveHttpBase(server ?: effectiveIdleServerBase())
+        val attempt = runCatching {
             doJoinOnServer(targetServer, code, nickname)
-        }.onFailure { failure ->
-            Log.w(TAG, "could not enter a party: ${redact(failure.message)}")
-            _state.update { it.copy(error = failure.displayMessage()) }
         }
+        if (attempt.isSuccess) return@withLock attempt
+
+        var failure = attempt.exceptionOrNull()
+            ?: return@withLock Result.failure(IllegalStateException("Unknown join failure"))
+        val alternates = if (server == null) alternateServerBases(targetServer) else emptyList()
+        for (alternate in alternates) {
+            if (!isLookupFallbackEligible(failure)) break
+            Log.w(TAG, "join failed on one server, trying another: ${redact(failure.message)}")
+            val fallbackAttempt = runCatching {
+                doJoinOnServer(alternate, code, nickname)
+            }
+            if (fallbackAttempt.isSuccess) return@withLock fallbackAttempt
+            failure = fallbackAttempt.exceptionOrNull() ?: failure
+        }
+
+        Log.w(TAG, "could not enter a party: ${redact(failure.message)}")
+        _state.update { it.copy(error = failure.displayMessage()) }
+        Result.failure(failure)
     }
 
     private suspend fun doJoinOnServer(serverBase: String, code: String, nickname: String): String {
@@ -1665,30 +1719,42 @@ object ListenTogether {
             refuseIfRecentlyKicked(cleaned)
             val base = resolveHttpBase(server ?: effectiveIdleServerBase())
             if (base.isBlank()) throw PartyException("no_server", "Set the party server address first.")
-            val response = http.get("$base/api/parties/$cleaned/preview")
-            if (!response.status.isSuccess()) {
-                val problem = response.toPartyException()
-                // A server that predates this endpoint is not the same answer
-                // as a code that does not exist, and the two arrive as the same
-                // status. What tells them apart is the body: the handler's own
-                // 404 is JSON with a code in it, while a route the router has
-                // never heard of is answered by the router, in plain text, so
-                // nothing parses and the code falls back to the status.
-                //
-                // Worth the paragraph because the invite in somebody's hand may
-                // point at any server at all — an older deploy, or a copy they
-                // run themselves — and a party that cannot be *looked at* is a
-                // party that cannot be joined. Without a face to show, the
-                // confirmation is still a confirmation.
-                if (problem.statusCode == 404 && problem.code == "http_404") {
-                    return@runCatching PartyPreview(code = cleaned)
-                }
-                throw problem
+            val first = runCatching { fetchPreview(base, cleaned) }
+            first.getOrNull()?.let { return@runCatching it.copy(serverUrl = base) }
+
+            var failure = first.exceptionOrNull()
+                ?: PartyException("preview_failed", "The party server did not answer.")
+            val alternates = if (server == null) alternateServerBases(base) else emptyList()
+            for (alternate in alternates) {
+                if (!isLookupFallbackEligible(failure)) break
+                Log.w(TAG, "party lookup failed on one server, trying another: ${redact(failure.message)}")
+                val fallback = runCatching { fetchPreview(alternate, cleaned) }
+                fallback.getOrNull()?.let { return@runCatching it.copy(serverUrl = alternate) }
+                failure = fallback.exceptionOrNull() ?: failure
             }
-            response.body<PartyPreview>()
+            throw failure
         }.onFailure {
             Log.w(TAG, "could not look up a party: ${redact(it.message)}")
         }
+    }
+
+    private suspend fun fetchPreview(base: String, code: String): PartyPreview {
+        val response = http.get("$base/api/parties/$code/preview")
+        if (!response.status.isSuccess()) {
+            val problem = response.toPartyException()
+            // A server that predates this endpoint is not the same answer as a
+            // code that does not exist, and the two arrive as the same status.
+            // What tells them apart is the body: the handler's own 404 is JSON
+            // with a code in it, while a route the router has never heard of is
+            // answered by the router, in plain text, so nothing parses and the
+            // code falls back to the status. Without a face to show, the
+            // confirmation is still a confirmation.
+            if (problem.statusCode == 404 && problem.code == "http_404") {
+                return PartyPreview(code = code)
+            }
+            throw problem
+        }
+        return response.body<PartyPreview>()
     }
 
     /**

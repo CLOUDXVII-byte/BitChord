@@ -217,6 +217,7 @@ internal object UsbDescriptors {
         bits: Int,
         dsd: Boolean,
         dop: Boolean,
+        preferSourceBits: Boolean = false,
     ): List<Pair<Alternate, OutputFormat>> {
         val result = mutableListOf<Pair<Alternate, OutputFormat>>()
         for (a in device.alternates) {
@@ -236,7 +237,12 @@ internal object UsbDescriptors {
             if (!a.uac2 && a.rates.none { (min, max) -> wireRate in min..max }) continue
             result += a to OutputFormat(wireRate, channels, precision, a.subslot, encoding)
         }
-        return result.sortedWith(compareBy({ if (it.second.encoding.name.startsWith("DSD")) 0 else 1 }, { it.second.subslot }))
+        val byDepth: Comparator<Pair<Alternate, OutputFormat>> =
+            if (preferSourceBits) compareBy({ it.first.bits }) else compareBy { it.second.subslot }
+        return result.sortedWith(
+            compareBy<Pair<Alternate, OutputFormat>> { if (it.second.encoding.name.startsWith("DSD")) 0 else 1 }
+                .then(byDepth),
+        )
     }
 
     /**
@@ -253,8 +259,9 @@ internal object UsbDescriptors {
         channels: Int,
         sourceBits: Int,
         convert: Boolean,
+        preferSourceBits: Boolean = false,
     ): List<Pair<Alternate, OutputFormat>> = if (!convert) {
-        formats(device, rate, channels, sourceBits, dsd = false, dop = false)
+        formats(device, rate, channels, sourceBits, dsd = false, dop = false, preferSourceBits = preferSourceBits)
     } else {
         BitPerfectPcm.rankRates(rate, BitPerfectPcm.STANDARD_RATES + rate).flatMap { candidate ->
             val (lossless, narrower) = formats(device, candidate, channels, 16, dsd = false, dop = false)

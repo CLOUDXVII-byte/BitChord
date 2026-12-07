@@ -69,6 +69,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.drive.DriveLibrary
 import com.music.bitchord.data.settings.permits
 import com.music.bitchord.data.smb.SmbRepository
 import com.music.bitchord.data.webdav.WebDavRepository
@@ -121,6 +122,8 @@ fun SourcesScreen(
     onEditWebDav: () -> Unit,
     /** As [onEditWebDav], for the SMB share editor. */
     onEditSmb: () -> Unit,
+    /** Opens the Google Drive library page — account, folders and scan. */
+    onOpenDriveLibrary: () -> Unit,
     /** Opens the full-window warning before JioSaavn is opted into. */
     onConfirmJioSaavn: () -> Unit,
     modifier: Modifier = Modifier,
@@ -138,6 +141,7 @@ fun SourcesScreen(
     val smbShare by AppSettings.smbShare.collectAsStateWithLifecycle()
     val smbUsername by AppSettings.smbUsername.collectAsStateWithLifecycle()
     val smbPassword by AppSettings.smbPassword.collectAsStateWithLifecycle()
+    val driveLibrary by DriveLibrary.settings.collectAsStateWithLifecycle()
 
     /** Last known reachability per source, filled in as the probes come back. */
     val health = remember { mutableStateMapOf<String, SourceHealth>() }
@@ -352,6 +356,29 @@ fun SourcesScreen(
                 )
             },
             onDisconnect = { AppSettings.clearSmb() },
+        )
+
+        // Music already in the listener's Google Drive, filed beside the other
+        // personal libraries. Its page owns the account, the folder picker and
+        // the scan, so this row is only the way in.
+        RemoteLibrarySection(
+            icon = SfIcons.Cloud,
+            title = stringResource(R.string.drive_library),
+            description = stringResource(R.string.drive_library_description),
+            subtitle = when {
+                !driveLibrary.connected -> stringResource(R.string.drive_library_not_configured)
+                driveLibrary.needsSignIn -> stringResource(R.string.drive_sign_in_again)
+                else -> driveLibrary.displayName
+            },
+            listSubtitle = stringResource(R.string.drive_library_subtitle),
+            disconnectTitle = stringResource(R.string.drive_library_remove),
+            configured = driveLibrary.connected,
+            testFailedRes = R.string.drive_connect_failed,
+            onEdit = onOpenDriveLibrary,
+            onTest = {
+                runCatching { DriveLibrary.listFolders(context, "root") }.map { }
+            },
+            onDisconnect = { DriveLibrary.disconnect(context) },
         )
 
         SettingsGroup(
