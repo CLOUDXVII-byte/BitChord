@@ -33,6 +33,7 @@ import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.model.youTubeThumbnailFallback
+import com.music.bitchord.data.library.LibraryCatalog
 import com.music.bitchord.data.sources.SourceKind
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.sources.SourceResolver
@@ -802,7 +803,9 @@ fun Song.toMediaItem(): MediaItem {
     // [MediaItem.toSong], so an item waiting in the live queue can carry a URI
     // that has become stale since it was created. Checking only the lookup
     // leaves that path unguarded.
-    val offlineUri = localUri?.takeUnless(Downloads::isMissingLocalFile)
+    val localCopy = if (sourceTrack == null) LibraryCatalog.preferredCopy(this) else null
+    val offlineUri = localCopy?.localUri?.takeUnless(Downloads::isMissingLocalFile)
+        ?: localUri?.takeUnless(Downloads::isMissingLocalFile)
         ?: Downloads.verifiedSavedUri(videoId)
     val uriString = offlineUri ?: when {
         videoId.startsWith("content://") || videoId.startsWith("file://") -> videoId
@@ -830,7 +833,7 @@ fun Song.toMediaItem(): MediaItem {
     }
     return MediaItem.Builder()
         .setMediaId(videoId)
-        .setUri(resolvePlaybackUri(uriString, localPath))
+        .setUri(resolvePlaybackUri(uriString, localCopy?.localPath ?: localPath))
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)
@@ -893,7 +896,7 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_PLAYBACK_SOURCE_TYPE to playbackSourceType?.name,
                             EXTRA_PLAYBACK_SOURCE_ID to playbackSourceId,
                             EXTRA_LOCAL_URI to offlineUri,
-                            EXTRA_LOCAL_PATH to localPath,
+                            EXTRA_LOCAL_PATH to (localCopy?.localPath ?: localPath),
                             EXTRA_DURATION to durationText,
                             EXTRA_ARTIST_ID to artistId,
                             EXTRA_ALBUM_ID to albumId,

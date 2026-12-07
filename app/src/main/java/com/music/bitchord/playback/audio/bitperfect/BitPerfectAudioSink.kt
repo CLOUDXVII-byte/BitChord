@@ -22,6 +22,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
+import com.music.bitchord.data.NerdStats
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -64,11 +65,12 @@ internal class BitPerfectAudioSink(
         val encoding = format.pcmEncoding
         val sampleRate = format.sampleRate
         val channelCount = format.channelCount
-        val sourceBits = BitPerfectPcm.sourceBits(encoding) ?: 0
+        val sourceBits = sourceBitsOf(format)
         val frameBytes = BitPerfectPcm.bytesPerSample(encoding) * channelCount
 
         fun sameStream(other: Input?) = other != null && encoding == other.encoding &&
-            sampleRate == other.sampleRate && channelCount == other.channelCount
+            sampleRate == other.sampleRate && channelCount == other.channelCount &&
+            sourceBits == other.sourceBits
     }
 
     /** What a reopened transport must match for audio kept from the old one to play on it unchanged. */
@@ -154,8 +156,8 @@ internal class BitPerfectAudioSink(
         // Encoder priming means a lossy codec whose start and end need trimming:
         // not what bit-perfect output is for, and left to the ordinary path.
         if (format.encoderDelay > 0 || format.encoderPadding > 0) return false
-        val bits = BitPerfectPcm.sourceBits(format.pcmEncoding) ?: return false
-        if (format.channelCount !in 1..2 || format.sampleRate <= 0) return false
+        val bits = sourceBitsOf(format)
+        if (bits == 0 || format.channelCount !in 1..2 || format.sampleRate <= 0) return false
         return outputs.canOpen(format.sampleRate, format.channelCount, bits, this)
     }
 
@@ -749,6 +751,24 @@ internal class BitPerfectAudioSink(
         /** A pause this long releases a direct USB or AAudio exclusive device. */
         const val IDLE_RELEASE_MS = 30_000L
         private const val NOT_PAUSED = -1L
+
+        private val LOSSY_CODECS = setOf("opus", "vorbis", "aac", "mp3", "mp4a", "eac3", "ac3")
+
+        /**
+         * The recording's depth, not the carrier's. Media3 hands a decoder a
+         * float buffer for a 16-bit Opus track and for a 24-bit FLAC alike;
+         * the decoded encoding therefore says nothing about the source. The
+         * source's own mime type and the measured depth do.
+         */
+        private fun sourceBitsOf(format: Format): Int {
+            val reported = NerdStats.current.value
+            val mime = reported?.mimeType
+            val codecs = format.codecs?.lowercase()
+            if ((mime != null && !NerdStats.isLosslessMime(mime)) || codecs in LOSSY_CODECS) return 16
+            return reported?.bitDepth?.takeIf { it >= 16 }
+                ?: BitPerfectPcm.sourceBits(format.pcmEncoding)
+                ?: 0
+        }
     }
 }
 

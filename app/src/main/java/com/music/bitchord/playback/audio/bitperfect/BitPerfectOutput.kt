@@ -256,7 +256,14 @@ internal object BitPerfectOutput {
                     return false
                 }
                 val raw = UsbDirectDevices.rawDescriptors(usb, device) ?: return false
-                UsbDirectTransport.plans(raw, sampleRate, channels, sourceBits, AppSettings.convertForLimitedDac.value).isNotEmpty()
+                UsbDirectTransport.plans(
+                    raw,
+                    sampleRate,
+                    channels,
+                    sourceBits,
+                    AppSettings.convertForLimitedDac.value,
+                    AppSettings.followTrackFormat.value,
+                ).isNotEmpty()
             }
         }
     }
@@ -296,6 +303,7 @@ internal object BitPerfectOutput {
                     channels = channels,
                     sourceBits = sourceBits,
                     convert = convert,
+                    preferSourceBits = AppSettings.followTrackFormat.value,
                     allowFixedVolume = AppSettings.usbAllowFixedVolume.value,
                     rememberedDb = UsbDirectDevices.rememberedVolume(device),
                 )

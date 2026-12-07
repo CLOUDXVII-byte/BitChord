@@ -325,6 +325,17 @@ object AppSettings {
     val convertForLimitedDac = MutableStateFlow(false)
 
     /**
+     * Keep each track at its own sample rate and bit depth instead of sending
+     * every track through the selected [outputPcmMode].
+     *
+     * On by default. A 16-bit YouTube track then stays 16-bit, while a 24-bit
+     * FLAC still reaches the DAC at 24 bits. This is what makes the USB direct
+     * driver follow the recording rather than a fixed output format; turning
+     * it off restores the old "one precision for everything" behaviour.
+     */
+    val followTrackFormat = MutableStateFlow(true)
+
+    /**
      * Level every track to the same loudness, using YouTube's own
      * normalization figure for it — see
      * [com.music.bitchord.playback.PlaybackService.setupLoudnessEnhancer].
@@ -383,6 +394,23 @@ object AppSettings {
      * Automix analysis is untouched: it keeps reading its own YouTube Opus copy.
      */
     val directSourceStream = MutableStateFlow(false)
+
+    /**
+     * Prefer a matching lossless file already in the listener's own library
+     * (device, Drive, WebDAV or SMB) over streaming the same recording from
+     * YouTube. The match is made on the track's own title, artist and runtime,
+     * and only a lossless local copy wins: a local MP3 with an unknown bitrate
+     * is not assumed to beat a stream.
+     */
+    val preferLocalLibrary = MutableStateFlow(true)
+
+    /**
+     * While in a Listen Together party, force every track back to YouTube
+     * Music instead of allowing an addon or local copy to substitute for it.
+     * A party synchronises one queue and one stream; a source that only one
+     * member has would put that member on different audio from everyone else.
+     */
+    val partyForceYouTube = MutableStateFlow(true)
 
     /**
      * The listener's word that their YouTube account has Premium, and that
@@ -1079,10 +1107,13 @@ object AppSettings {
         }.getOrDefault(BitPerfectMode.OFF)
         usbAllowFixedVolume.value = prefs.getBoolean(KEY_USB_ALLOW_FIXED_VOLUME, false)
         convertForLimitedDac.value = prefs.getBoolean(KEY_CONVERT_FOR_LIMITED_DAC, false)
+        followTrackFormat.value = prefs.getBoolean(KEY_FOLLOW_TRACK_FORMAT, true)
         loudnessNormalization.value = prefs.getBoolean(KEY_LOUDNESS_NORMALIZATION, true)
         loudnessOffOnSpeaker.value = prefs.getBoolean(KEY_LOUDNESS_OFF_ON_SPEAKER, true)
         dolbyAtmos.value = prefs.getBoolean(KEY_DOLBY_ATMOS, true)
         directSourceStream.value = prefs.getBoolean(KEY_DIRECT_SOURCE_STREAM, false)
+        preferLocalLibrary.value = prefs.getBoolean(KEY_PREFER_LOCAL_LIBRARY, true)
+        partyForceYouTube.value = prefs.getBoolean(KEY_PARTY_FORCE_YOUTUBE, true)
         youtubePremiumAudio.value = prefs.getBoolean(KEY_YOUTUBE_PREMIUM_AUDIO, false)
         spatialAudio.value = prefs.getBoolean(KEY_SPATIAL_AUDIO, false)
         equalizerEnabled.value = prefs.getBoolean(KEY_EQ_ENABLED, false)
@@ -1443,6 +1474,16 @@ object AppSettings {
     fun setDirectSourceStream(value: Boolean) {
         directSourceStream.value = value
         prefs.edit().putBoolean(KEY_DIRECT_SOURCE_STREAM, value).apply()
+    }
+
+    fun setPreferLocalLibrary(value: Boolean) {
+        preferLocalLibrary.value = value
+        prefs.edit().putBoolean(KEY_PREFER_LOCAL_LIBRARY, value).apply()
+    }
+
+    fun setPartyForceYouTube(value: Boolean) {
+        partyForceYouTube.value = value
+        prefs.edit().putBoolean(KEY_PARTY_FORCE_YOUTUBE, value).apply()
     }
 
     fun setYoutubePremiumAudio(value: Boolean) {
@@ -1970,6 +2011,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_CONVERT_FOR_LIMITED_DAC, value).apply()
     }
 
+    fun setFollowTrackFormat(value: Boolean) {
+        followTrackFormat.value = value
+        prefs.edit().putBoolean(KEY_FOLLOW_TRACK_FORMAT, value).apply()
+    }
+
     fun setLoudnessOffOnSpeaker(value: Boolean) {
         loudnessOffOnSpeaker.value = value
         prefs.edit().putBoolean(KEY_LOUDNESS_OFF_ON_SPEAKER, value).apply()
@@ -2426,10 +2472,13 @@ object AppSettings {
     private const val KEY_BIT_PERFECT_MODE = "bit_perfect_mode"
     private const val KEY_USB_ALLOW_FIXED_VOLUME = "usb_allow_fixed_volume"
     private const val KEY_CONVERT_FOR_LIMITED_DAC = "convert_for_limited_dac"
+    private const val KEY_FOLLOW_TRACK_FORMAT = "follow_track_format"
     private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
     private const val KEY_LOUDNESS_OFF_ON_SPEAKER = "loudness_off_on_speaker"
     private const val KEY_DOLBY_ATMOS = "dolby_atmos"
     private const val KEY_DIRECT_SOURCE_STREAM = "direct_source_stream"
+    private const val KEY_PREFER_LOCAL_LIBRARY = "prefer_local_library"
+    private const val KEY_PARTY_FORCE_YOUTUBE = "party_force_youtube"
     private const val KEY_YOUTUBE_PREMIUM_AUDIO = "youtube_premium_audio"
     private const val KEY_SPATIAL_AUDIO = "spatial_audio"
     private const val KEY_EQ_ENABLED = "equalizer_enabled"

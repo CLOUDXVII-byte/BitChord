@@ -161,6 +161,7 @@ internal class UsbDirectTransport private constructor(
             channels: Int,
             sourceBits: Int,
             convert: Boolean,
+            preferSourceBits: Boolean,
             allowFixedVolume: Boolean,
             rememberedDb: Double?,
         ): UsbDirectTransport {
@@ -168,7 +169,7 @@ internal class UsbDirectTransport private constructor(
             var handle = 0L
             try {
                 val raw = connection.rawDescriptors ?: throw BitPerfectTransportException("no_descriptors")
-                val plans = plans(raw, rate, channels, sourceBits, convert)
+                val plans = plans(raw, rate, channels, sourceBits, convert, preferSourceBits)
                 if (plans.isEmpty()) throw BitPerfectTransportException("format")
                 handle = try {
                     UsbDirectNative.open(connection.fileDescriptor, UsbDirectNative.encode(plans))
@@ -219,13 +220,20 @@ internal class UsbDirectTransport private constructor(
         }
 
         /** Every way the attached DAC could carry this stream, best first; only unchanged without [convert]. */
-        fun plans(raw: ByteArray, rate: Int, channels: Int, sourceBits: Int, convert: Boolean): List<UsbDescriptors.Plan> {
+        fun plans(
+            raw: ByteArray,
+            rate: Int,
+            channels: Int,
+            sourceBits: Int,
+            convert: Boolean,
+            preferSourceBits: Boolean = false,
+        ): List<UsbDescriptors.Plan> {
             val device = try {
                 UsbDescriptors.parse(raw)
             } catch (_: UsbDescriptors.MalformedDescriptorException) {
                 return emptyList()
             }
-            return UsbDescriptors.dacFormats(device, rate, channels, sourceBits, convert)
+            return UsbDescriptors.dacFormats(device, rate, channels, sourceBits, convert, preferSourceBits)
                 .mapNotNull { (alternate, format) -> UsbDescriptors.plan(alternate, format) }
                 .take(32)
         }

@@ -422,7 +422,10 @@ fun ListenTogetherScreen(
                             // device where it is if the new party turns it
                             // away.
                             val problem = if (open.server != null || state.inParty) {
-                                val target = ListenTogether.resolveSwitchTarget(open.server, customServer)
+                                val target = ListenTogether.resolveSwitchTarget(
+                                    open.server ?: open.preview.serverUrl,
+                                    customServer,
+                                )
                                 when (
                                     val switched = ListenTogether.switchPartyWithRecovery(
                                         target,
@@ -437,8 +440,11 @@ fun ListenTogetherScreen(
                                         switched.targetError
                                 }
                             } else {
-                                ListenTogether.joinParty(open.preview.code, nickname)
-                                    .exceptionOrNull()?.message
+                                ListenTogether.joinParty(
+                                    open.preview.code,
+                                    nickname,
+                                    open.preview.serverUrl,
+                                ).exceptionOrNull()?.message
                             }
                             failure = problem
                             busy = false

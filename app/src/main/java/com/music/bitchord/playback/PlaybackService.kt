@@ -76,6 +76,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.guava.future
+import com.music.bitchord.data.drive.DriveDataSource
 import com.music.bitchord.playback.audio.DspChain
 import com.music.bitchord.playback.cast.CastController
 import com.music.bitchord.playback.cast.CastPlayback
@@ -1891,10 +1892,13 @@ class PlaybackService : MediaLibraryService() {
         }
         // Read-ahead resolves streams through the same chain the player does.
         // smb:// tracks read straight off the share below the cache (so they
-        // cache and seek like HTTP); everything else flows as before, and the
-        // YouTube resolver never sees a scheme it cannot answer.
-        val defaultDataSourceFactory = SmbDataSource.RoutingFactory(
-            DefaultDataSource.Factory(this, resolvingFactory),
+        // cache and seek like HTTP); drive:// tracks read authenticated ranges
+        // from Google Drive the same way; everything else flows as before, and
+        // the YouTube resolver never sees a scheme it cannot answer.
+        val defaultDataSourceFactory = DriveDataSource.RoutingFactory(
+            SmbDataSource.RoutingFactory(
+                DefaultDataSource.Factory(this, resolvingFactory),
+            ),
         )
         AudioCache.setUpstream(defaultDataSourceFactory)
         // DsdExtractorsFactory: the stock extractors plus DSF/DFF, which Media3
@@ -6468,6 +6472,19 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * The depth of the recording, not of the float buffer a decoder may hand
+     * over for it. Opus, AAC and MP3 are 16-bit sources even though Media3
+     * asks their decoders for float; treating that carrier as 32-bit is what
+     * sent a 16-bit YouTube track down the float path.
+     */
+    private fun Format.sourceBitDepth(): Int? {
+        val mime = sampleMimeType?.takeUnless { it == "audio/raw" }
+            ?: NerdStats.current.value?.mimeType
+        if (mime != null && !NerdStats.isLosslessMime(mime)) return 16
+        return measure().bitDepth ?: bitDepthOf(pcmEncoding)
+    }
+
+    /**
      * What the renderer was handed, with the gaps its container left filled in
      * from the stream's own header.
      *
@@ -7833,7 +7850,8 @@ class PlaybackService : MediaLibraryService() {
             ?: measuredInput.channels?.takeIf { it > 0 }
             ?: lastReportedChannelCount()
             ?: 2
-        val bitDepth = measuredFormat.bitDepth
+        val bitDepth = format.sourceBitDepth()
+            ?: measuredFormat.bitDepth
             ?: measuredInput.bitDepth
             ?: NerdStats.current.value?.bitDepth ?: when (inputFormat.pcmEncoding) {
             C.ENCODING_PCM_32BIT -> 32
@@ -7844,6 +7862,20 @@ class PlaybackService : MediaLibraryService() {
                 C.ENCODING_PCM_24BIT -> 24
                 C.ENCODING_PCM_FLOAT -> 32
                 else -> 16
+            }
+        }
+
+        // Keep a 16-bit track on a 16-bit AudioTrack even when the output
+        // precision is set to 32-bit float. Some USB DACs accept the float
+        // track and then play silence; a hi-res track still takes the float
+        // path because that is how Media3 carries 24-bit samples intact.
+        if (AppSettings.followTrackFormat.value) {
+            return if (bitDepth <= 16) {
+                PcmEncoding.PCM_16BIT
+            } else if (AppSettings.outputPcmMode.value == OutputPcmMode.FLOAT_32) {
+                PcmEncoding.PCM_FLOAT
+            } else {
+                PcmEncoding.PCM_16BIT
             }
         }
 

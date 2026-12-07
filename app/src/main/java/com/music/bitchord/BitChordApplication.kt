@@ -34,6 +34,7 @@ import com.music.bitchord.playback.BoundedContextPersistence
 import com.music.bitchord.playback.OriginalVersion
 import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.innertube.AndroidStreamHooks
+import com.music.bitchord.data.library.LibraryCatalog
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.scrobbling.LastFM
 import com.music.bitchord.data.scrobbling.ScrobbleRetry
@@ -229,6 +230,14 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // Before anything could run a scheduled backup: its worker reads the
         // account and the schedule this loads.
         com.music.bitchord.data.backup.DriveBackup.init(this)
+        // The music library's account, folders and last index. Separate from
+        // backup's store: the two use different scopes and connect on their own.
+        com.music.bitchord.data.drive.DriveLibrary.init(this)
+        // The combined local/Drive/WebDAV/SMB catalogue used to prefer a
+        // lossless file the listener already owns over streaming the same
+        // recording. Loaded in the background; playback uses whatever snapshot
+        // is ready and never blocks on a remote library.
+        LibraryCatalog.init(this)
         // Initialize LastFM with saved settings if available
         initLastfm()
         // The public "apps open right now" count; see Presence.

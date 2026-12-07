@@ -201,6 +201,8 @@ fun SettingsScreen(
     onOpenReplay: () -> Unit,
     /** Opens [DriveBackupScreen], under Backup and Restore. */
     onDriveBackup: () -> Unit,
+    /** Opens the Google Drive music library page, under Local music. */
+    onDriveLibrary: () -> Unit,
     onLyricsSources: () -> Unit,
     onTranslationLanguage: () -> Unit,
     onSources: () -> Unit,
@@ -230,6 +232,7 @@ fun SettingsScreen(
     onOpenChoice: (SettingsChoiceKind) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val driveLibrary by com.music.bitchord.data.drive.DriveLibrary.settings.collectAsStateWithLifecycle()
 
     val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
@@ -242,6 +245,8 @@ fun SettingsScreen(
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
+    val preferLocalLibrary by AppSettings.preferLocalLibrary.collectAsStateWithLifecycle()
+    val partyForceYouTube by AppSettings.partyForceYouTube.collectAsStateWithLifecycle()
     // A property of the hardware, so it is read once rather than remembered
     // against a key that can never change — see [DeviceCodecs.playsDolbyAtmos],
     // which caches the codec-list walk for the life of the process.
@@ -281,6 +286,7 @@ fun SettingsScreen(
     val dacVolume by BitPerfectOutput.hardwareVolume.collectAsStateWithLifecycle()
     val usbAllowFixedVolume by AppSettings.usbAllowFixedVolume.collectAsStateWithLifecycle()
     val convertForLimitedDac by AppSettings.convertForLimitedDac.collectAsStateWithLifecycle()
+    val followTrackFormat by AppSettings.followTrackFormat.collectAsStateWithLifecycle()
     val loudnessNormalization by AppSettings.loudnessNormalization.collectAsStateWithLifecycle()
     val loudnessOffOnSpeaker by AppSettings.loudnessOffOnSpeaker.collectAsStateWithLifecycle()
     val outputStatus by AudioOutputStatus.current.collectAsStateWithLifecycle()
@@ -544,6 +550,29 @@ fun SettingsScreen(
                         enabled = !party.inParty,
                     )
                 }
+                val preferLibraryTitle = stringResource(R.string.prefer_local_library)
+                row(
+                    preferLibraryTitle,
+                    "library", "drive", "webdav", "smb", "lossless", "flac", "offline",
+                    divided = false,
+                ) {
+                    SettingsSubRow(
+                        title = preferLibraryTitle,
+                        checked = preferLocalLibrary && !party.inParty,
+                        onCheckedChange = AppSettings::setPreferLocalLibrary,
+                        subtitle = stringResource(R.string.prefer_local_library_subtitle),
+                        enabled = !party.inParty,
+                    )
+                }
+                val partySafetyTitle = stringResource(R.string.party_source_safety)
+                row(partySafetyTitle, "party", "youtube", "source", divided = false) {
+                    SettingsSubRow(
+                        title = partySafetyTitle,
+                        checked = partyForceYouTube,
+                        onCheckedChange = AppSettings::setPartyForceYouTube,
+                        subtitle = stringResource(R.string.party_source_safety_subtitle),
+                    )
+                }
                 val onWifiTitle = stringResource(R.string.on_wifi)
                 row(onWifiTitle, "wi-fi", "streaming quality") {
                     SettingsRow(
@@ -765,6 +794,17 @@ fun SettingsScreen(
                 }
             }
             if (bitPerfectMode != BitPerfectMode.OFF && bitPerfectMode.isSupported) {
+                if (bitPerfectMode == BitPerfectMode.USB_DIRECT) {
+                    val followTitle = stringResource(R.string.follow_track_format)
+                    row(followTitle, "track", "bitrate", "bit depth", "sample rate", "usb", "dac", divided = false) {
+                        SettingsSubRow(
+                            title = followTitle,
+                            subtitle = stringResource(R.string.follow_track_format_subtitle),
+                            checked = followTrackFormat,
+                            onCheckedChange = AppSettings::setFollowTrackFormat,
+                        )
+                    }
+                }
                 val convertTitle = stringResource(R.string.convert_for_limited_dac)
                 row(convertTitle, "convert", "resample", "usb", "dac", "bitperfect", divided = false) {
                     SettingsSubRow(
@@ -1519,6 +1559,19 @@ fun SettingsScreen(
         }
 
         if (shows(SettingsCategory.LOCAL_MUSIC)) SearchableSettingsGroup(search, header = stringResource(R.string.local_music)) {
+            val driveLibraryTitle = stringResource(R.string.drive_library)
+            row(driveLibraryTitle, "drive", "google", "cloud") {
+                SettingsRow(
+                    icon = SfIcons.Cloud,
+                    title = driveLibraryTitle,
+                    subtitle = when {
+                        !driveLibrary.connected -> stringResource(R.string.drive_library_not_configured)
+                        driveLibrary.needsSignIn -> stringResource(R.string.drive_sign_in_again)
+                        else -> driveLibrary.displayName
+                    },
+                    onClick = onDriveLibrary,
+                )
+            }
             val localMusicFolderTitle = stringResource(R.string.local_music_folder)
             row(localMusicFolderTitle, "folder", "offline", "files") {
                 SettingsRow(

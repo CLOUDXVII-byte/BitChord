@@ -3,6 +3,8 @@ package com.music.bitchord.data.sources
 import android.net.Uri
 import android.util.Log
 import com.music.bitchord.data.TrackLog
+import com.music.bitchord.data.library.LibraryCatalog
+import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.AudioQuality
@@ -200,6 +202,12 @@ object SourceResolver {
         target: TrackMatcher.Target,
         pickedMix: String? = null,
     ): SourceStream? {
+        // A party is one queue and one stream. A source only one member has
+        // would put that member on different audio from everyone else, so the
+        // safety setting sends even a pinned source row back to YouTube.
+        if (AppSettings.partyForceYouTube.value && ListenTogether.state.value.inParty) {
+            return youtubeFallback(target)
+        }
         val request = requestForNow()
         val active = SourceRegistry.activeForPlayback()
         // A pin identifies where the row originally came from; it does not
@@ -284,10 +292,26 @@ object SourceResolver {
      * gets its hearing.
      */
     suspend fun substituteForYouTube(target: TrackMatcher.Target): SourceStream? {
+        if (AppSettings.partyForceYouTube.value && ListenTogether.state.value.inParty) return null
         // Video rows always use YouTube's own stream unless the listener
         // explicitly converts the current item in the player. A module match
         // is another recording and can be a wrong song altogether.
         if (target.title.isBlank() || target.isVideo) return null
+        // The item was built before the catalogue finished loading, or the
+        // preference was switched on after this track was queued. Answer from
+        // the catalogue now, before any network source gets a turn.
+        LibraryCatalog.preferredEntryFor(target)?.let { entry ->
+            val url = entry.song.localUri ?: return@let
+            TrackLog.d(
+                TAG,
+                "preferred library copy: '${target.title}' from ${entry.song.playbackSource ?: "device"}",
+            )
+            return SourceStream(
+                url = url,
+                format = entry.format,
+                durationSec = TrackMatcher.secondsOf(entry.song.durationText),
+            )
+        }
         val active = SourceRegistry.activeForPlayback()
         val youtube = active.firstOrNull { it.kind == SourceKind.YOUTUBE } ?: return null
         val request = requestForNow()
@@ -316,6 +340,7 @@ object SourceResolver {
      * exists to prevent.
      */
     fun directAddons(): List<MusicSource> {
+        if (AppSettings.partyForceYouTube.value && ListenTogether.state.value.inParty) return emptyList()
         val active = SourceRegistry.activeForPlayback()
         val youtube = active.firstOrNull { it.kind == SourceKind.YOUTUBE } ?: return emptyList()
         return rankedAbove(youtube.configId, active).filter { it.kind == SourceKind.ADDON }
@@ -927,7 +952,8 @@ object SourceResolver {
      * a YouTube id before anyone has asked a source for it.
      */
     fun canSubstituteForYouTube(): Boolean =
-        SourceRegistry.activeForPlayback().indexOfFirst { it.kind == SourceKind.YOUTUBE } > 0
+        !(AppSettings.partyForceYouTube.value && ListenTogether.state.value.inParty) &&
+            SourceRegistry.activeForPlayback().indexOfFirst { it.kind == SourceKind.YOUTUBE } > 0
 
     /**
      * The sources ranked above [configId], in order.

@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,7 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,6 +54,7 @@ import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.LibraryPage
 import com.music.bitchord.data.model.ShelfItem
+import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.settings.LibrarySort
 import com.music.bitchord.ui.AppUi
@@ -57,8 +62,10 @@ import com.music.bitchord.ui.icons.BitChordIcons
 import com.music.bitchord.ui.components.LIBRARY_GRID_SPACING
 import com.music.bitchord.ui.components.MessageState
 import com.music.bitchord.ui.components.PAGE_GUTTER
+import com.music.bitchord.ui.components.PillSegmentedControl
 import com.music.bitchord.ui.components.PullToRefresh
 import com.music.bitchord.ui.components.SHELF_CARD_WIDTH
+import com.music.bitchord.ui.components.SongRow
 import com.music.bitchord.ui.components.libraryGrid
 import com.music.bitchord.ui.components.librarySkeleton
 
@@ -116,11 +123,24 @@ fun LibraryScreen(
      * whole. Left off the page entirely while there are none.
      */
     deviceItems: List<ShelfItem>,
+    /**
+     * Whether a Google Drive library is connected, which puts the All/Drive
+     * pill over the page and lets the Drive view stand in for the rest.
+     */
+    driveConnected: Boolean = false,
+    /** The tracks the last Drive scan indexed. */
+    driveTracks: List<Song> = emptyList(),
+    /** Plays [index] of [songs], the page's own list, as a bounded queue. */
+    onDriveSongClick: ((songs: List<Song>, index: Int) -> Unit)? = null,
+    onDriveSongLongPress: ((Song) -> Unit)? = null,
+    /** Opens the Drive library page from the empty state. */
+    onManageDrive: (() -> Unit)? = null,
     /** The big "Library" heading; the desktop's pages carry none. */
     showTitle: Boolean = true,
 ) {
     val pinnedPlaylists by AppUi.host.pinnedPlaylists.collectAsStateWithLifecycle()
     val onDevice = stringResource(Res.string.on_device)
+    var showDriveOnly by rememberSaveable { mutableStateOf(false) }
     PullToRefresh(
         refreshing = refreshing,
         onRefresh = onRefresh,
@@ -143,6 +163,68 @@ fun LibraryScreen(
                 }
             }
             item(key = "replay") { replay() }
+            if (driveConnected) {
+                item(key = "drive-filter") {
+                    PillSegmentedControl(
+                        options = listOf(
+                            stringResource(Res.string.library_filter_all),
+                            stringResource(Res.string.library_filter_drive),
+                        ),
+                        selectedIndex = if (showDriveOnly) 1 else 0,
+                        onSelect = { showDriveOnly = it == 1 },
+                        modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 8.dp),
+                    )
+                }
+            }
+            if (driveConnected && showDriveOnly) {
+                item(key = "drive-header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.library_filter_drive),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onManageDrive != null) {
+                            Text(
+                                text = stringResource(Res.string.library_drive_manage),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable { onManageDrive() }
+                                    .padding(6.dp),
+                            )
+                        }
+                    }
+                }
+                if (driveTracks.isEmpty()) {
+                    item(key = "drive-empty") {
+                        MessageState(
+                            message = stringResource(Res.string.library_drive_empty),
+                            actionLabel = onManageDrive?.let {
+                                stringResource(Res.string.library_drive_manage)
+                            },
+                            onAction = onManageDrive,
+                        )
+                    }
+                } else {
+                    itemsIndexed(driveTracks, key = { _, song -> song.videoId }) { index, song ->
+                        SongRow(
+                            song = song,
+                            onClick = { onDriveSongClick?.invoke(driveTracks, index) },
+                            onLongPress = onDriveSongLongPress?.let { longPress ->
+                                { longPress(song) }
+                            },
+                        )
+                    }
+                }
+                return@LazyColumn
+            }
             if (links.isNotEmpty()) {
                 item(key = "links") { LibraryLinkList(links = links, onClick = onShelfItemClick) }
             }
