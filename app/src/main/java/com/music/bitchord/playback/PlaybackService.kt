@@ -137,6 +137,7 @@ import com.music.bitchord.data.innertube.PlaybackTracker
 import com.music.bitchord.data.stats.ListeningRecorder
 import com.music.bitchord.data.innertube.PlayerClient
 import com.music.bitchord.data.innertube.StreamResolver
+import com.music.bitchord.data.library.LibraryCatalog
 import com.music.bitchord.data.model.LikeStatus
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.isUnresolvedSpotify
@@ -1153,7 +1154,13 @@ class PlaybackService : MediaLibraryService() {
             // catching up, which [CastPlayback] tells apart by track.
             // A queue inverse loads the receiver explicitly with the saved clock/play state.
             // Do not let the ordinary transition path race it with a zero-position load.
-            if (!isQueueUndoRestoring(exoPlayer)) speakers.onLocalTransition(mediaItem, reason)
+            var effectiveItem = mediaItem
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            ) {
+                effectiveItem = switchToPreferredLocalCopy(exoPlayer, mediaItem) ?: effectiveItem
+            }
+            if (!isQueueUndoRestoring(exoPlayer)) speakers.onLocalTransition(effectiveItem, reason)
 
             // No crossfade case to allow for here any more. A blended advance
             // never reaches this callback — the incoming track starts as the
@@ -1161,7 +1168,7 @@ class PlaybackService : MediaLibraryService() {
             // [adoptPlayer] instead, and what is left arriving here is only ever
             // ExoPlayer moving the queue on by itself, a repeat, or a skip.
             onTrackBecameCurrent(
-                mediaItem,
+                effectiveItem,
                 previousEnded = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
                 reason = reason,
@@ -4358,6 +4365,57 @@ class PlaybackService : MediaLibraryService() {
 
     private fun registerCurrentPlay() {
         player?.currentMediaItem?.mediaId?.let(PlaybackTracker::onPlaying)
+    }
+
+    /**
+     * Replaces a just-started YouTube item with the listener's own copy when
+     * the queue was built before the library catalogue finished loading.
+     *
+     * [Song.toMediaItem] already answers this at queue-build time. The gap is
+     * an item built earlier — most often an AutoPlay suggestion added while a
+     * local/Drive scan was still running — which reaches playback as
+     * `bitchord://watch`. The stream resolver cannot fix that in place: local
+     * and `drive://` URIs have to be on the item before [AudioCache] chooses
+     * its data source, or they are opened through the HTTP-only path.
+     */
+    private fun switchToPreferredLocalCopy(
+        exoPlayer: ExoPlayer,
+        item: MediaItem?,
+    ): MediaItem? {
+        if (item == null) return null
+        val uri = item.localConfiguration?.uri ?: return null
+        if (uri.scheme != "bitchord" || uri.authority != "watch") return null
+        if (uri.getQueryParameter(DIRECT_YOUTUBE_PARAMETER) == "1") return null
+        if (uri.getQueryParameter("v") == null) return null
+        if (exoPlayer.currentPosition > LOCAL_COPY_START_WINDOW_MS) return null
+        val song = item.toSong()
+        if (song.videoId.startsWith("auto-browse:")) return null
+        val local = LibraryCatalog.preferredCopy(song) ?: return null
+        val localUri = local.localUri ?: return null
+        val replacement = song.copy(
+            localUri = localUri,
+            localPath = local.localPath,
+        ).toMediaItem()
+        val index = exoPlayer.currentMediaItemIndex
+        if (index < 0 || index >= exoPlayer.mediaItemCount) return null
+        swappingMediaId = item.mediaId
+        runCatching {
+            exoPlayer.replaceMediaItem(index, replacement)
+        }.onFailure {
+            swappingMediaId = null
+            TrackLog.w(
+                "BitChord",
+                "could not switch '${song.title}' to its library copy: ${it.message}",
+                about = item.mediaId,
+            )
+            return null
+        }
+        TrackLog.d(
+            "BitChord",
+            "preferring library copy for '${song.title}' (${local.localUri})",
+            about = item.mediaId,
+        )
+        return replacement
     }
 
     /**
@@ -10859,6 +10917,13 @@ class PlaybackService : MediaLibraryService() {
          * before the same track is asked for again.
          */
         const val RECOVERY_DELAY_MS = 350L
+
+        /**
+         * How far into an item a swap to the library copy is still safe. An
+         * automatic transition is at zero; anything later is a seek or a
+         * track already playing, which must not be restarted.
+         */
+        const val LOCAL_COPY_START_WINDOW_MS = 1_500L
 
         /** Avoid hammering the radio endpoint while an empty AutoPlay queue heals. */
         const val AUTOPLAY_EMPTY_REFRESH_DELAY_MS = 2_000L

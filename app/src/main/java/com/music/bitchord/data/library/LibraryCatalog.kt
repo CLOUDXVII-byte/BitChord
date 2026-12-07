@@ -80,31 +80,30 @@ object LibraryCatalog {
         ) {
             return null
         }
-        return preferredEntryFor(TrackMatcher.targetOf(song), song.videoId)?.song
+        return preferredEntryFor(TrackMatcher.targetOf(song))?.song
     }
 
     /**
      * The best lossless or high-bitrate copy of [target], or null when the
      * listener has not asked for one or the catalogue has no match.
      *
-     * Resolver callers use this too: a queue item built before the catalogue
-     * finished loading still gets the local copy when it starts playing.
+     * Playback calls this when an item is built and again when one starts, so
+     * a queue built before the catalogue finished loading still gets the copy.
      */
-    fun preferredEntryFor(target: TrackMatcher.Target, excludeVideoId: String? = null): Entry? {
+    fun preferredEntryFor(target: TrackMatcher.Target): Entry? {
         if (!AppSettings.preferLocalLibrary.value) return null
         if (target.isVideo || target.title.isBlank()) return null
         if (AppSettings.partyForceYouTube.value && ListenTogether.state.value.inParty) return null
         val candidates = _entries.value
             .filter {
                 it.song.localUri != null &&
-                    it.song.videoId != excludeVideoId &&
                     (it.format.isLossless == true || (it.format.kbps ?: 0) >= 320)
             }
             .map { it.song }
         val match = TrackMatcher.best(candidates, target)
             ?: relaxedMatch(candidates, target)
             ?: return null
-        if (match.localUri == null || match.videoId == excludeVideoId) return null
+        if (match.localUri == null) return null
         return _entries.value.firstOrNull { it.song.videoId == match.videoId }
     }
 

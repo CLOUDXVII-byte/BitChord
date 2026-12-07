@@ -421,9 +421,16 @@ fun ListenTogetherScreen(
                             // in a party means a switch, which keeps this
                             // device where it is if the new party turns it
                             // away.
-                            val problem = if (open.server != null || state.inParty) {
+                            // The preview knows which server actually answered,
+                            // including when the idle server was down and a
+                            // fallback found the code. That answer wins over
+                            // the invite's nominal server: joining the server
+                            // that was down would only reproduce the preview
+                            // failure.
+                            val targetServer = open.preview.serverUrl ?: open.server
+                            val problem = if (targetServer != null || state.inParty) {
                                 val target = ListenTogether.resolveSwitchTarget(
-                                    open.server ?: open.preview.serverUrl,
+                                    targetServer,
                                     customServer,
                                 )
                                 when (
@@ -443,7 +450,7 @@ fun ListenTogetherScreen(
                                 ListenTogether.joinParty(
                                     open.preview.code,
                                     nickname,
-                                    open.preview.serverUrl,
+                                    targetServer,
                                 ).exceptionOrNull()?.message
                             }
                             failure = problem
