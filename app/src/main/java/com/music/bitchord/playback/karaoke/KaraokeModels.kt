@@ -1,7 +1,6 @@
 package com.music.bitchord.playback.karaoke
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
 import com.music.bitchord.data.Http
 import kotlinx.coroutines.CoroutineScope
@@ -16,168 +15,112 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 /**
- * The karaoke separation weights, on disk in `filesDir`.
+ * The Spleeter networks karaoke separates with.
  *
- * The model is tens of megabytes, so it is not packaged: it is downloaded the
- * first time karaoke is switched on, or imported from a file the listener
- * already has. Nothing here decides whether karaoke runs -- the processor does,
- * and until there is a file it simply has no separator and stays out of the way.
+ * One download, the same bundle Prism ships: Deezer's Spleeter 2-stems as
+ * sherpa-onnx exported it in fp16, a 36 MB zip holding `vocals.fp16.onnx` and
+ * `accompaniment.fp16.onnx`. Both rungs of the model come from it -- `Full`
+ * runs the pair, `Light` the voice's alone -- so there is nothing else to
+ * fetch and no second model to keep in step.
  *
- * ## Where the download comes from
- *
- * [MODEL]'s url, size and hash are pinned, so what arrives is checked before
- * anything opens it: a mirror that starts serving something else, or a proxy
- * that truncates the transfer, fails the download instead of installing a file
- * the separator would then load. Zero size or an empty hash means the entry is
- * not pinned, and a download is refused rather than accepted unverified.
+ * The zip is verified against the published hash and extracted only once it
+ * checks out; the archive is deleted afterwards, since the app loads the
+ * networks, not the archive.
  */
 object KaraokeModels {
 
-    /**
-     * @param predictsVocal true when the graph answers with the vocal rather
-     *   than the instrumental, in which case the instrumental is what the mix
-     *   has left once the answer is subtracted.
-     */
-    class Model(
-        val fileName: String,
-        val url: String,
-        val bytes: Long,
-        val sha256: String,
-        val predictsVocal: Boolean,
-    )
+    private const val TAG = "KaraokeModels"
+    private const val FOLDER = "karaoke-models"
+    private const val VOCALS = "vocals.fp16.onnx"
+    private const val ACCOMPANIMENT = "accompaniment.fp16.onnx"
 
-    /**
-     * MDX-Net 2-stem vocal model, the smallest of the UVR exports at 28 MB.
-     *
-     * Chosen over the larger exports on the audio-separator benchmark, where
-     * its instrumental scores 15.1 dB against 15.4 for the best of them, and
-     * over the 12-second-window sibling of the same size, which costs twice the
-     * latency for 0.3 dB. It answers with the vocal, so the processor's
-     * instrumental is the mix minus this output.
-     *
-     * Served from UVR's own model repository rather than mirrored here: that is
-     * the copy every other UVR front end installs, and the hash below is the
-     * one that repository publishes.
-     */
+    class Model(val fileName: String, val url: String, val bytes: Long, val sha256: String)
+
+    /** Spleeter's 2-stem fp16 export, as Prism publishes it (GPL-3.0, like this app). */
     val MODEL = Model(
-        fileName = "kuielab_b_vocals.onnx",
-        url = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/kuielab_b_vocals.onnx",
-        bytes = 29_703_204L,
-        sha256 = "9b7dcb9d878acb0f3e64ff3fd27750faae96577013f6d50f5996875bf4250713",
-        predictsVocal = true,
+        fileName = "spleeter-2stems-fp16.zip",
+        url = "https://github.com/Yigder/Prism/releases/download/models-v1/sing-spleeter-2stems-fp16.zip",
+        bytes = 36_366_462L,
+        sha256 = "58d3320c8161d28d70e28b0cb10d05ff5c15a5c806a3581fb720a52c41cfccb1",
     )
 
     sealed interface State {
-        /** On disk and ready to be opened. */
         data object Ready : State
-        /** Not on disk and nothing fetching it. */
         data object Missing : State
         data class Downloading(val fraction: Float) : State
         data object Failed : State
     }
-
-    private const val TAG = "KaraokeModels"
 
     private val _state = MutableStateFlow<State>(State.Missing)
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
-    @Volatile private var filesDir: File? = null
+    @Volatile private var folder: File? = null
     private var job: Job? = null
-
-    /** True when the release asset has published contents this build can verify. */
-    val isPinned: Boolean get() = MODEL.bytes > 0 && MODEL.sha256.isNotEmpty()
 
     fun install(context: Context) {
         synchronized(lock) {
-            if (filesDir != null) return
-            filesDir = context.applicationContext.filesDir
+            if (folder != null) return
+            folder = File(context.applicationContext.filesDir, FOLDER).apply { mkdirs() }
         }
-        _state.value = if (isPresent()) State.Ready else State.Missing
+        _state.value = if (isReady()) State.Ready else State.Missing
     }
 
-    fun file(): File? = filesDir?.let { File(it, MODEL.fileName) }
+    fun vocals(): File? = folder?.let { File(it, VOCALS) }
 
-    fun isReady(): Boolean = isPresent()
+    fun accompaniment(): File? = folder?.let { File(it, ACCOMPANIMENT) }
 
+    fun isReady(): Boolean =
+        vocals()?.let { it.isFile && it.length() > 0 } == true &&
+            accompaniment()?.let { it.isFile && it.length() > 0 } == true
+
+    /** Fetches the bundle unless it is already here or on its way. */
     fun requestDownload() {
         synchronized(lock) {
-            if (filesDir == null || job?.isActive == true) return
-            if (isPresent()) {
+            if (folder == null || job?.isActive == true) return
+            if (isReady()) {
                 _state.value = State.Ready
-                return
-            }
-            if (!isPinned) {
-                // Nothing to verify against yet: refusing beats fetching an
-                // asset of unknown provenance into a path the app will load.
-                Log.w(TAG, "Karaoke model asset is not pinned in this build; import a file instead")
-                _state.value = State.Failed
                 return
             }
             job = scope.launch { fetch() }
         }
     }
 
-    /**
-     * Copies a model the listener picked into place.
-     *
-     * The copy lands under a `.part` name and is renamed only once complete,
-     * so a cancelled import cannot leave a truncated file that the separator
-     * would then try to open.
-     */
-    fun importFrom(context: Context, uri: Uri): Boolean {
-        val target = file() ?: return false
-        synchronized(lock) {
-            if (job?.isActive == true) return false
-        }
-        return runCatching {
-            val part = File(target.parentFile, "${MODEL.fileName}.part")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                part.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
-            } ?: throw IOException("Could not open the chosen file")
-            if (part.length() == 0L) throw IOException("The chosen file is empty")
-            if (isPinned && part.length() != MODEL.bytes) {
-                throw IOException("The chosen file is ${part.length()} bytes, expected ${MODEL.bytes}")
+    /** Blocks until the bundle is ready, the download fails, or [timeoutMs] passes. */
+    fun awaitReady(timeoutMs: Long): Boolean {
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            if (isReady()) return true
+            when (_state.value) {
+                is State.Failed -> return false
+                is State.Missing -> requestDownload()
+                else -> Unit
             }
-            if (!part.renameTo(target)) throw IOException("Could not move the model into place")
-            Log.i(TAG, "Karaoke model imported (${target.length()} bytes)")
-            _state.value = State.Ready
-            true
-        }.onFailure {
-            Log.w(TAG, "Karaoke model import failed", it)
-            _state.value = State.Failed
-        }.getOrDefault(false)
+            Thread.sleep(250)
+        }
+        return isReady()
     }
 
-    fun delete(): Boolean {
-        return synchronized(lock) {
-            if (job?.isActive == true) return false
-            file()?.let { file ->
-                file.delete()
-                File(file.parentFile, "${MODEL.fileName}.part").delete()
-            }
-            _state.value = State.Missing
-            true
-        }
+    fun delete(): Boolean = synchronized(lock) {
+        if (job?.isActive == true) return false
+        folder?.listFiles()?.forEach { it.delete() }
+        _state.value = State.Missing
+        true
     }
 
-    private fun isPresent(): Boolean {
-        val file = file() ?: return false
-        if (!file.isFile || file.length() == 0L) return false
-        return !isPinned || file.length() == MODEL.bytes
-    }
+    /** How much room the networks take, for the settings row. */
+    fun bytes(): Long = folder?.listFiles()?.sumOf { it.length() } ?: 0L
 
     private fun fetch() {
-        val target = file() ?: return
-        val part = File(target.parentFile, "${MODEL.fileName}.part")
-        val url = MODEL.url
+        val part = File(folder, "${MODEL.fileName}.part")
         _state.value = State.Downloading(0f)
         try {
-            Log.i(TAG, "Fetching $url")
-            Http.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            Log.i(TAG, "Fetching ${MODEL.url}")
+            Http.client.newCall(Request.Builder().url(MODEL.url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
                 val body = response.body ?: throw IOException("Empty body")
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -191,9 +134,7 @@ object KaraokeModels {
                             output.write(buffer, 0, count)
                             digest.update(buffer, 0, count)
                             read += count
-                            _state.value = State.Downloading(
-                                (read.toFloat() / MODEL.bytes).coerceIn(0f, 1f),
-                            )
+                            _state.value = State.Downloading((read.toFloat() / MODEL.bytes).coerceIn(0f, 1f))
                         }
                     }
                 }
@@ -202,13 +143,35 @@ object KaraokeModels {
                     throw IOException("Verification failed ($read bytes, sha256 $hash)")
                 }
             }
-            if (!part.renameTo(target)) throw IOException("Could not move the model into place")
-            _state.value = State.Ready
-            Log.i(TAG, "Karaoke model ready")
+            extract(part)
+            _state.value = if (isReady()) State.Ready else State.Failed
+            Log.i(TAG, "Spleeter ready (${bytes() / 1024 / 1024} MB)")
         } catch (e: Exception) {
-            part.delete()
-            Log.w(TAG, "Karaoke model download failed", e)
+            Log.w(TAG, "Spleeter download failed", e)
             _state.value = State.Failed
+        } finally {
+            part.delete()
+        }
+    }
+
+    /** Unpacks the two networks out of the archive, only those two. */
+    private fun extract(archive: File) {
+        val into = folder ?: throw IOException("No model folder")
+        ZipInputStream(archive.inputStream().buffered()).use { zip ->
+            var entry = zip.nextEntry
+            var found = 0
+            while (entry != null) {
+                val name = File(entry.name).name
+                if (name == VOCALS || name == ACCOMPANIMENT) {
+                    val part = File(into, "$name.part")
+                    part.outputStream().use { output -> zip.copyTo(output, 256 * 1024) }
+                    if (!part.renameTo(File(into, name))) throw IOException("Could not place $name")
+                    found++
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+            if (found != 2) throw IOException("The archive held $found networks, expected 2")
         }
     }
 }

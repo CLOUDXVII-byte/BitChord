@@ -50,7 +50,10 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import com.music.bitchord.playback.karaoke.KaraokeModels
 import com.music.bitchord.playback.karaoke.KaraokeProcessor
+import com.music.bitchord.playback.karaoke.KaraokeStemJob
+import com.music.bitchord.playback.karaoke.KaraokeStems
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -1013,6 +1016,7 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            updateKaraokeTrack()
             // The only number that describes what a listener actually
             // waits through. Every other timing in this app measures one
             // leg of getting a track started — a resolve, a client walk, an
@@ -1140,6 +1144,7 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            updateKaraokeTrack()
             // A quality swap replaces the playing item, which Media3
             // reports here as a playlist change — indistinguishable, from
             // this callback's point of view, from the queue moving on. It
@@ -1215,6 +1220,7 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            updateKaraokeTrack()
             recoverFrom(error, exoPlayer)
         }
 
@@ -1225,6 +1231,7 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            updateKaraokeTrack()
             if (state == Player.STATE_ENDED) {
                 SleepTimer.cancel()
                 // The queue ran dry, so no transition will ever close the last
@@ -1300,6 +1307,7 @@ class PlaybackService : MediaLibraryService() {
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
             val exoPlayer = player ?: return
+            updateKaraokeTrack()
             checkQueueUndoValidity()
             // Whether or not it is playing: a held video buffers until this answers.
             convertVideosAround(exoPlayer)
@@ -1468,6 +1476,10 @@ class PlaybackService : MediaLibraryService() {
         // its id was still recorded as answered. Both are documented where the
         // state lives.
         NerdStats.forgetLastSession()
+        // Karaoke's stems and the networks that make them: both live in the
+        // app's own storage, and neither is touched unless karaoke is on.
+        KaraokeStems.install(cacheDir)
+        KaraokeModels.install(this)
         localBitrateCache.clear()
         measuredBitrateCache.clear()
         QualityUpgrade.forgetLastSession()
@@ -8163,6 +8175,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun applyKaraoke(on: Boolean) {
+        updateKaraokeTrack()
         karaokeProcessorA.vocalGain = AppSettings.karaokeVocalGain.value
         karaokeProcessorB.vocalGain = AppSettings.karaokeVocalGain.value
         karaokeProcessorA.enabled = on
@@ -8176,6 +8189,62 @@ class PlaybackService : MediaLibraryService() {
                 AppSettings.setBitPerfectMode(mode)
             }
         }
+    }
+
+    /** The separation running for [karaokeJobId], if any. */
+    private var karaokeJob: Job? = null
+    private var karaokeJobId: String? = null
+
+    /**
+     * Points the stage at the song in hand and, if karaoke is on, gets its
+     * vocals separated.
+     *
+     * The stage itself never waits: it reads whatever is in the stem store and
+     * plays the mix where nothing is written yet. This only decides whether a
+     * separation should be running, and stops the one that belongs to a song
+     * that is no longer playing.
+     */
+    private fun updateKaraokeTrack() {
+        val song = player?.currentMediaItem?.toSong()
+        val id = song?.videoId?.takeIf { it.isNotEmpty() }
+        karaokeProcessorA.trackId = id
+        karaokeProcessorB.trackId = id
+        if (!AppSettings.karaokeEnabled.value || id == null) {
+            stopKaraokeJob()
+            return
+        }
+        val uri = song.localUri
+        if (uri == null) {
+            // Nothing on the device to separate: the song plays as it is.
+            stopKaraokeJob()
+            return
+        }
+        if (karaokeJobId == id && karaokeJob?.isActive == true) return
+        if (KaraokeStems.complete(id)) {
+            KaraokeStems.trim(keep = setOf(id))
+            return
+        }
+        startKaraokeJob(id, uri, player?.duration ?: 0L)
+    }
+
+    private fun startKaraokeJob(id: String, uri: String, durationMs: Long) {
+        stopKaraokeJob()
+        karaokeJobId = id
+        karaokeJob = scope.launch(Dispatchers.IO) {
+            val job = KaraokeStemJob(this@PlaybackService, id, uri, durationMs)
+            val done = runCatching { job.run { !isActive } }
+                .onFailure { Log.w("KaraokeStemJob", "Karaoke separation for $id failed", it) }
+                .getOrDefault(false)
+            KaraokeStems.report(null)
+            if (done) KaraokeStems.trim(keep = setOf(id))
+        }
+    }
+
+    private fun stopKaraokeJob() {
+        karaokeJob?.cancel()
+        karaokeJob = null
+        karaokeJobId = null
+        KaraokeStems.report(null)
     }
 
     private inline fun eachPlayer(body: (ExoPlayer) -> Unit) {
@@ -8898,6 +8967,10 @@ class PlaybackService : MediaLibraryService() {
         spare = null
         AudioOutputStatus.reset()
         NerdStats.forgetLastSession()
+        // Karaoke's stems and the networks that make them: both live in the
+        // app's own storage, and neither is touched unless karaoke is on.
+        KaraokeStems.install(cacheDir)
+        KaraokeModels.install(this)
         localBitrateCache.clear()
         measuredBitrateCache.clear()
         super.onDestroy()
