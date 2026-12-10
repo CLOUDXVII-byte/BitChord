@@ -8218,16 +8218,19 @@ class PlaybackService : MediaLibraryService() {
                 return@launch
             }
             KaraokeRuntime.set(KaraokeRuntime.Status.Starting)
-            val separator = withContext(Dispatchers.IO) {
+            val opened = withContext(Dispatchers.IO) {
                 OnnxKaraokeSeparator.open(
                     file,
                     predictsVocal = KaraokeModels.MODEL.predictsVocal,
                     threads = 2,
                 )
             }
-            if (separator == null) {
-                KaraokeRuntime.set(KaraokeRuntime.Status.Failed)
-                return@launch
+            val separator = when (opened) {
+                is OnnxKaraokeSeparator.OpenResult.Opened -> opened.separator
+                is OnnxKaraokeSeparator.OpenResult.Failed -> {
+                    KaraokeRuntime.set(KaraokeRuntime.Status.Failed(opened.reason))
+                    return@launch
+                }
             }
             karaokeDisplacedBitPerfect = AppSettings.bitPerfectMode.value.takeIf { it != BitPerfectMode.OFF }
             if (karaokeDisplacedBitPerfect != null) AppSettings.setBitPerfectMode(BitPerfectMode.OFF)

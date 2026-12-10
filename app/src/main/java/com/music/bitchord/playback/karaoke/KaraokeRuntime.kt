@@ -25,8 +25,8 @@ object KaraokeRuntime {
         /** A session is open and separating. */
         data class Running(val provider: String) : Status
 
-        /** No session would open on this device. */
-        data object Failed : Status
+        /** No session would open on this device; [reason] is for the settings row. */
+        data class Failed(val reason: String) : Status
     }
 
     private val _status = MutableStateFlow<Status>(Status.Off)

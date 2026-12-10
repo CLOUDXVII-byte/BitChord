@@ -28,7 +28,9 @@ set -euo pipefail
 
 ORT_VERSION=1.28.0
 ORT_COMMIT=da9b5e364c465de65c49d91e696cd6485270757f
-ABIS=(arm64-v8a armeabi-v7a x86_64)
+# ORT_ABIS lets one ABI be rebuilt on its own, which is what a device
+# test needs; the AAR is only complete when all three are built.
+read -r -a ABIS <<< "${ORT_ABIS:-arm64-v8a armeabi-v7a x86_64}"
 API=24
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -84,7 +86,9 @@ AAR_DIR="$WORK/aar"
 rm -rf "$AAR_DIR" && mkdir -p "$AAR_DIR"
 curl -fsSL -o "$WORK/official.aar" \
     "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ORT_VERSION/onnxruntime-android-$ORT_VERSION.aar"
-unzip -q "$WORK/official.aar" -d "$AAR_DIR"
+# Python stands in for unzip/zip so the build does not need them on PATH.
+python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+    "$WORK/official.aar" "$AAR_DIR"
 
 READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
@@ -110,6 +114,14 @@ for abi in $(ls "$AAR_DIR/jni"); do
 done
 
 rm -f "$OUT" && mkdir -p "$(dirname "$OUT")"
-(cd "$AAR_DIR" && zip -q -r -X "$OUT" .)
+python3 - "$AAR_DIR" "$OUT" <<'PYZIP'
+import os, sys, zipfile
+root, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for directory, _, files in os.walk(root):
+        for name in sorted(files):
+            full = os.path.join(directory, name)
+            z.write(full, os.path.relpath(full, root).replace(os.sep, "/"))
+PYZIP
 ls -l "$OUT"
 for abi in "${ABIS[@]}"; do ls -l "$AAR_DIR/jni/$abi/"; done

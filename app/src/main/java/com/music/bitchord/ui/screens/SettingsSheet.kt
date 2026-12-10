@@ -1053,9 +1053,11 @@ fun SettingsScreen(
                                     append("\n")
                                     append(stringResource(R.string.karaoke_starting))
                                 }
-                                KaraokeRuntime.Status.Failed -> {
+                                is KaraokeRuntime.Status.Failed -> {
                                     append("\n")
                                     append(stringResource(R.string.karaoke_start_failed))
+                                    append(" ")
+                                    append(runtime.reason)
                                 }
                                 KaraokeRuntime.Status.Off -> Unit
                             }

@@ -141,6 +141,12 @@ class OnnxKaraokeSeparator private constructor(
         runCatching { session.close() }
     }
 
+    /** What [open] found: a session, or the reason it could not make one. */
+    sealed interface OpenResult {
+        data class Opened(val separator: OnnxKaraokeSeparator) : OpenResult
+        data class Failed(val reason: String) : OpenResult
+    }
+
     companion object {
         private const val TAG = "OnnxKaraokeSeparator"
 
@@ -169,13 +175,16 @@ class OnnxKaraokeSeparator private constructor(
             modelFile: File,
             predictsVocal: Boolean = false,
             threads: Int = 2,
-        ): OnnxKaraokeSeparator? {
+        ): OpenResult {
             if (!KaraokeSpectrogram.available) {
-                Log.w(TAG, "Native karaoke front end unavailable; karaoke stays off")
-                return null
+                return fail("The native STFT library did not load")
             }
-            if (!modelFile.isFile) return null
-            val (session, provider) = openSession(modelFile.absolutePath, threads) ?: return null
+            if (!modelFile.isFile) {
+                return fail("The model file is missing at ${modelFile.absolutePath}")
+            }
+            val failure = Failure()
+            val (session, provider) = openSession(modelFile.absolutePath, threads, failure)
+                ?: return fail(failure.message ?: "No execution provider would open the model")
 
             val inputName = session.inputNames.firstOrNull()
             val tensor = inputName?.let { session.inputInfo[it]?.info as? TensorInfo }
@@ -183,7 +192,7 @@ class OnnxKaraokeSeparator private constructor(
             if (inputName == null || shape == null || shape.size != 4 || shape[1] != kTensorChannels.toLong()) {
                 Log.w(TAG, "Model input is not [1, 4, bins, frames]: ${shape?.contentToString()}")
                 runCatching { session.close() }
-                return null
+                return fail("Model input is ${shape?.contentToString()}, not [1, 4, bins, frames]")
             }
 
             val dimF = shape[2].takeIf { it > 0 }?.toInt() ?: DEFAULT_DIM_F
@@ -191,7 +200,7 @@ class OnnxKaraokeSeparator private constructor(
             if (dimF > DEFAULT_FFT / 2 + 1 || frames < 2) {
                 Log.w(TAG, "Model bins $dimF / frames $frames cannot be driven at fft $DEFAULT_FFT")
                 runCatching { session.close() }
-                return null
+                return fail("Model bins $dimF / frames $frames cannot be driven at fft $DEFAULT_FFT")
             }
 
             // A centre-padded STFT of n samples yields n / hop + 1 frames, so
@@ -202,19 +211,29 @@ class OnnxKaraokeSeparator private constructor(
                 TAG,
                 "Karaoke model ready: ${dimF}x$frames, window $windowFrames frames, provider $provider",
             )
-            return OnnxKaraokeSeparator(
-                session = session,
-                inputName = inputName,
-                windowFrames = windowFrames,
-                overlapFrames = overlap,
-                dimF = dimF,
-                modelFrames = frames,
-                fft = DEFAULT_FFT,
-                hop = DEFAULT_HOP,
-                predictsVocal = predictsVocal,
-                provider = provider,
+            return OpenResult.Opened(
+                OnnxKaraokeSeparator(
+                    session = session,
+                    inputName = inputName,
+                    windowFrames = windowFrames,
+                    overlapFrames = overlap,
+                    dimF = dimF,
+                    modelFrames = frames,
+                    fft = DEFAULT_FFT,
+                    hop = DEFAULT_HOP,
+                    predictsVocal = predictsVocal,
+                    provider = provider,
+                ),
             )
         }
+
+        private fun fail(reason: String): OpenResult {
+            Log.w(TAG, "Karaoke model will not run: $reason")
+            return OpenResult.Failed(reason)
+        }
+
+        /** Carries the last provider error out of [openSession]. */
+        private class Failure(var message: String? = null)
 
         /**
          * XNNPACK first, then the CPU provider. Each attempt is independent: a
@@ -229,7 +248,11 @@ class OnnxKaraokeSeparator private constructor(
          * that opens the model is not the same thing as one that keeps up with
          * it, and the only one this feature needs is the second.
          */
-        private fun openSession(path: String, threads: Int): Pair<OrtSession, String>? {
+        private fun openSession(
+            path: String,
+            threads: Int,
+            failure: Failure,
+        ): Pair<OrtSession, String>? {
             val attempts = buildList {
                 add(
                     "XNNPACK" to { options: OrtSession.SessionOptions ->
@@ -253,7 +276,9 @@ class OnnxKaraokeSeparator private constructor(
                     environment.createSession(path, options)
                 }
                 opened.getOrNull()?.let { return it to name }
-                Log.w(TAG, "$name could not open the karaoke model", opened.exceptionOrNull())
+                val error = opened.exceptionOrNull()
+                failure.message = "$name: ${error?.message ?: error?.javaClass?.simpleName}"
+                Log.w(TAG, "$name could not open the karaoke model", error)
                 runCatching { options.close() }
             }
             return null
