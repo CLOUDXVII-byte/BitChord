@@ -48,7 +48,6 @@ class KaraokeProcessor(
     private val executor: Executor = defaultExecutor(),
     private val defaultWindowSeconds: Float = DEFAULT_WINDOW_SECONDS,
     private val defaultOverlapSeconds: Float = DEFAULT_OVERLAP_SECONDS,
-    private val stallTimeoutMs: Long = STALL_TIMEOUT_MS,
 ) : FloatAudioProcessor {
 
     /** Whether the listener has karaoke switched on. */
@@ -73,6 +72,16 @@ class KaraokeProcessor(
     @Volatile
     private var separator: KaraokeSeparator? = null
 
+    /**
+     * Told when the separator starts failing, and again with null when a window
+     * comes back, so the settings row can say which of the two it is.
+     */
+    @Volatile
+    var onSeparationProblem: ((String?) -> Unit)? = null
+
+    @Volatile
+    private var lastProblem: String? = null
+
     private val lock = Any()
     private val generation = AtomicInteger(0)
 
@@ -94,21 +103,13 @@ class KaraokeProcessor(
     private var hasTail = false
 
     @Volatile private var inFlight = false
-    @Volatile private var inFlightSinceNanos = 0L
-
-    /**
-     * Set when a window took so long that waiting for it would have frozen the
-     * music. The stage then plays the mix for the rest of the stream: a feature
-     * that cannot keep up costs its effect, never playback.
-     */
-    @Volatile private var stalled = false
 
     /**
      * True while this stage is actually changing the signal. The sink reads it
      * to decide whether it may receive fewer frames than it is given.
      */
     val isActive: Boolean
-        get() = enabled && stereo && separator != null && windowFrames > 0 && !stalled
+        get() = enabled && stereo && separator != null && windowFrames > 0
 
     /** Frames currently held back for the next window, for diagnostics. */
     val latencyFrames: Int
@@ -121,16 +122,15 @@ class KaraokeProcessor(
      * when the answer is no. Frames dropped from the head of the ring would be
      * a cut in the music; waiting for the separator to catch up is not.
      *
-     * Waiting is only allowed to last so long, though: a separator that stops
-     * answering would otherwise hold the renderer forever and freeze the track
-     * mid-song. Past the deadline the stage gives up and hands the block back
-     * untouched.
+     * The wait is a real one: the sink is told to come back later, and the
+     * renderer's clock does not move while nothing has been written, so the
+     * song resumes where it stopped rather than further in. Giving up on the
+     * wait instead -- handing the mix back mid-stream -- moves every later
+     * block's timestamp by however much audio was held, which is a jump in the
+     * track, so there is no deadline here at all.
      */
     fun hasRoom(frames: Int): Boolean = synchronized(lock) {
-        if (input.size / 2 == 0 || inputCount + frames <= input.size / 2) return true
-        if (!stalledTooLong()) return false
-        giveUpLocked()
-        true
+        input.size / 2 == 0 || inputCount + frames <= input.size / 2
     }
 
     /** Replaces the separator; null detaches it and returns the stage to bypass. */
@@ -138,7 +138,6 @@ class KaraokeProcessor(
         val previous = this.separator
         this.separator = separator
         if (previous !== separator) runCatching { previous?.close() }
-        stalled = false
         synchronized(lock) { rebuildSizes() }
         clearPipeline()
     }
@@ -150,17 +149,12 @@ class KaraokeProcessor(
     override fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
         this.stereo = channelCount == 2
-        stalled = false
         synchronized(lock) { rebuildSizes() }
         clearPipeline()
     }
 
     override fun process(block: AudioBlock) {
         if (block.frameCount == 0) return
-        if (isActive && stalledTooLong()) {
-            giveUp()
-            return
-        }
         if (!isActive) return
 
         val frames = block.frameCount
@@ -171,7 +165,6 @@ class KaraokeProcessor(
             if (!inFlight && inputCount >= windowFrames) {
                 window = takeWindowLocked()
                 inFlight = true
-                inFlightSinceNanos = System.nanoTime()
             }
         }
 
@@ -222,8 +215,6 @@ class KaraokeProcessor(
             outputCount = 0
             hasTail = false
             inFlight = false
-            inFlightSinceNanos = 0L
-            stalled = false
             windowFrames = 0
             overlapFrames = 0
             hopFrames = 0
@@ -242,34 +233,6 @@ class KaraokeProcessor(
             outputCount = 0
             hasTail = false
         }
-    }
-
-    /**
-     * Whether the window being separated has outrun the time it has to answer.
-     *
-     * The window is a few seconds of audio, so a separator that needs longer
-     * than that to answer cannot keep up with the stream at all: every window
-     * would arrive after the one after it was due, and the sink would spend the
-     * rest of the track waiting. Six seconds is past any phone's inference time
-     * for this model and still short enough that giving up is the smaller harm.
-     */
-    private fun stalledTooLong(): Boolean {
-        val started = inFlightSinceNanos
-        if (!inFlight || started == 0L) return false
-        return (System.nanoTime() - started) / 1_000_000L > stallTimeoutMs
-    }
-
-    private fun giveUp() {
-        synchronized(lock) { giveUpLocked() }
-    }
-
-    private fun giveUpLocked() {
-        stalled = true
-        Log.e(
-            TAG,
-            "A window took longer than ${stallTimeoutMs}ms; playing the mix unseparated for this stream",
-        )
-        clearPipeline()
     }
 
     private fun rebuildSizes() {
@@ -299,9 +262,20 @@ class KaraokeProcessor(
         try {
             val attached = separator
             if (attached == null) return
-            val instrumental = runCatching { attached.separate(window, frames) }
-                .onFailure { Log.w(TAG, "Karaoke separation failed; playing the window unchanged", it) }
-                .getOrNull()
+            val attempt = runCatching { attached.separate(window, frames) }
+            attempt.exceptionOrNull()?.let {
+                Log.w(TAG, "Karaoke separation failed; playing the window unchanged", it)
+            }
+            val instrumental = attempt.getOrNull()
+            val problem = when {
+                attempt.isFailure -> attempt.exceptionOrNull()?.message ?: "separation failed"
+                instrumental == null -> "the model answered with nothing"
+                else -> null
+            }
+            if (problem != lastProblem) {
+                lastProblem = problem
+                runCatching { onSeparationProblem?.invoke(problem) }
+            }
             val mixed = mixWindow(window, instrumental, vocalGain)
             synchronized(lock) {
                 if (generation.get() == expectedGeneration && frames == windowFrames) {
@@ -309,10 +283,7 @@ class KaraokeProcessor(
                 }
             }
         } finally {
-            synchronized(lock) {
-                inFlight = false
-                inFlightSinceNanos = 0L
-            }
+            synchronized(lock) { inFlight = false }
         }
     }
 
@@ -466,13 +437,6 @@ class KaraokeProcessor(
 
         /** The largest block the sink is ever configured with. */
         private const val MAX_BLOCK_FRAMES = 8192
-
-        /**
-         * How long one window may be in flight before the stage gives up. The
-         * window itself is several seconds of audio, so this is only reached by
-         * a separator that cannot keep up with the stream.
-         */
-        private const val STALL_TIMEOUT_MS = 6_000L
 
         private fun defaultExecutor(): Executor =
             Executors.newSingleThreadExecutor { runnable ->

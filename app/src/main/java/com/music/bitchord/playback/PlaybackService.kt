@@ -8222,7 +8222,7 @@ class PlaybackService : MediaLibraryService() {
                 OnnxKaraokeSeparator.open(
                     file,
                     predictsVocal = KaraokeModels.MODEL.predictsVocal,
-                    threads = 2,
+                    threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
                 )
             }
             val separator = when (opened) {
@@ -8239,7 +8239,17 @@ class PlaybackService : MediaLibraryService() {
             karaokeProcessorB.attach(separator)
             karaokeProcessorA.enabled = true
             karaokeProcessorB.enabled = true
-            KaraokeRuntime.set(KaraokeRuntime.Status.Running(separator.provider))
+            val provider = separator.provider
+            val report: (String?) -> Unit = { problem ->
+                if (problem == null) {
+                    KaraokeRuntime.set(KaraokeRuntime.Status.Running(provider))
+                } else {
+                    KaraokeRuntime.set(KaraokeRuntime.Status.Failed(problem))
+                }
+            }
+            karaokeProcessorA.onSeparationProblem = report
+            karaokeProcessorB.onSeparationProblem = report
+            KaraokeRuntime.set(KaraokeRuntime.Status.Running(provider))
             // The sink is holding frames from before the switch; a seek to the
             // current position is what makes it drop them.
             player?.let { live ->

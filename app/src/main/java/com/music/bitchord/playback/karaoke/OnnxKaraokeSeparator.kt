@@ -211,20 +211,27 @@ class OnnxKaraokeSeparator private constructor(
                 TAG,
                 "Karaoke model ready: ${dimF}x$frames, window $windowFrames frames, provider $provider",
             )
-            return OpenResult.Opened(
-                OnnxKaraokeSeparator(
-                    session = session,
-                    inputName = inputName,
-                    windowFrames = windowFrames,
-                    overlapFrames = overlap,
-                    dimF = dimF,
-                    modelFrames = frames,
-                    fft = DEFAULT_FFT,
-                    hop = DEFAULT_HOP,
-                    predictsVocal = predictsVocal,
-                    provider = provider,
-                ),
+            val separator = OnnxKaraokeSeparator(
+                session = session,
+                inputName = inputName,
+                windowFrames = windowFrames,
+                overlapFrames = overlap,
+                dimF = dimF,
+                modelFrames = frames,
+                fft = DEFAULT_FFT,
+                hop = DEFAULT_HOP,
+                predictsVocal = predictsVocal,
+                provider = provider,
             )
+            // The first window through a fresh session pays for allocation and
+            // kernel selection, which on a phone is long enough to lose the
+            // opening seconds of the song. One throwaway pass moves that cost
+            // here, before playback asks for anything.
+            val started = System.nanoTime()
+            runCatching { separator.separate(FloatArray(windowFrames * kTensorChannels), windowFrames) }
+                .onFailure { Log.w(TAG, "Karaoke warm-up pass failed", it) }
+            Log.i(TAG, "Karaoke warm-up took ${(System.nanoTime() - started) / 1_000_000}ms")
+            return OpenResult.Opened(separator)
         }
 
         private fun fail(reason: String): OpenResult {

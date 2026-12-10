@@ -205,13 +205,14 @@ class KaraokeProcessorTest {
     }
 
     @Test
-    fun `a window that never answers gives up instead of freezing playback`() {
-        // Inference that never returns: the audio thread must stop waiting for
-        // it and hand the mix back rather than leave the track silent for the
-        // rest of the song.
+    fun `a window that never answers holds the renderer rather than the track`() {
+        // Inference that does not come back: the sink is told to wait, and
+        // nothing is emitted, so the delegate's clock cannot move on without
+        // the audio it is waiting for. Handing the block back instead would
+        // stamp every later block past the audio it belongs to.
         val gate = CountDownLatch(1)
         val worker = Executors.newSingleThreadExecutor()
-        val processor = KaraokeProcessor(executor = worker, stallTimeoutMs = 60).apply {
+        val processor = KaraokeProcessor(executor = worker).apply {
             configure(SAMPLE_RATE, 2)
             attach(
                 FakeSeparator(400, 100) {
@@ -223,15 +224,12 @@ class KaraokeProcessorTest {
         }
         try {
             processor.process(block(400) { 0.5f })
-            assertTrue("the stage never started a window", processor.isActive)
-
-            Thread.sleep(150)
-
-            val after = block(128) { 0.25f }
-            processor.process(after)
-            assertEquals("the block must pass through untouched", 128, after.frameCount)
-            assertEquals(0.25f, after.samples[0], 0f)
-            assertTrue("the stage must stand down after the deadline", !processor.isActive)
+            repeat(10) {
+                val after = block(128) { 0.25f }
+                processor.process(after)
+                assertEquals("nothing may go out while the window is in flight", 0, after.frameCount)
+            }
+            assertTrue("the stage stays attached", processor.isActive)
         } finally {
             gate.countDown()
             worker.shutdownNow()
@@ -239,30 +237,21 @@ class KaraokeProcessorTest {
     }
 
     @Test
-    fun `a full ring stops blocking the renderer once the deadline passes`() {
-        val gate = CountDownLatch(1)
-        val worker = Executors.newSingleThreadExecutor()
-        val processor = KaraokeProcessor(executor = worker, stallTimeoutMs = 60).apply {
+    fun `the ring stops taking input once it is full and never drops a frame`() {
+        val queued = ArrayDeque<Runnable>()
+        val waiting = KaraokeProcessor(executor = Executor { queued.addLast(it) }).apply {
             configure(SAMPLE_RATE, 2)
-            attach(
-                FakeSeparator(400, 100) {
-                    gate.await(5, TimeUnit.SECONDS)
-                    null
-                },
-            )
+            attach(FakeSeparator(4096, 512) { it.copyOf() })
             enabled = true
         }
-        try {
-            processor.process(block(400) { 0.5f })
-            assertTrue("the ring must refuse input while a window is in flight", !processor.hasRoom(100_000))
-
-            Thread.sleep(150)
-
-            assertTrue("backpressure must end with the deadline", processor.hasRoom(100_000))
-        } finally {
-            gate.countDown()
-            worker.shutdownNow()
+        var accepted = 0
+        while (waiting.hasRoom(1024) && accepted < 100) {
+            waiting.process(block(1024) { 0.1f })
+            accepted++
         }
+        assertTrue("the ring never filled", accepted < 100)
+        assertTrue("a full ring refuses more", !waiting.hasRoom(1024))
+        assertEquals("one window was handed to the worker", 1, queued.size)
     }
 
     private companion object {
