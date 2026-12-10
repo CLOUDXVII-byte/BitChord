@@ -1,280 +1,368 @@
 package com.music.bitchord.playback.karaoke
 
+import android.os.Process
+import android.util.Log
 import com.music.bitchord.playback.audio.AudioBlock
 import com.music.bitchord.playback.audio.FloatAudioProcessor
-import kotlin.math.PI
+import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.sin
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Karaoke stage: takes the lead vocal out of the middle of the stereo picture
- * and puts as much of it back as the listener asks for.
- *
- * ## Why there is no model here
- *
- * A separation network needs seconds of audio before it can answer anything, so
- * it cannot live in the playback path. Either the track waits for it -- a pause
- * at the start of every song, and on a phone that runs the model slower than
- * the song, a pause that never ends -- or the stage gives up part way through
- * and every later block is stamped by the audio it was holding, which moves the
- * track. Both of those were shipped, and both were wrong.
- *
- * This stage answers sample by sample. It has no window, no queue and no
- * deadline, so there is nothing to wait for and nothing to skip: the frames it
- * is handed are the frames it returns, always.
- *
- * ## What it does
- *
- * A lead vocal is almost always mixed to the centre, equally in both channels,
- * and it sits between roughly [LOW_HZ] and [HIGH_HZ]. So:
+ * Karaoke stage: takes the song's separated vocals out of the music as it plays.
  *
  * ```
- * mid  = (left + right) / 2
- * band = mid, filtered to that range
- * out  = left - g * band, right - g * band      g = 1 - vocalGain
+ * out = music - (1 - level) * vocals
  * ```
  *
- * The band filter is linear phase, and left and right are delayed by its group
- * delay before the subtraction, so the two line up exactly: inside the band the
- * subtraction is a cancellation rather than an approximation, and the residual
- * is the filter's passband ripple. A minimum-phase filter cannot do this -- its
- * phase turns by tens of degrees across the vocal range, which is most of the
- * vocal still audible.
+ * The song keeps playing from its own file. Only the voice is removed, which is
+ * what lets everything else about playback stay as it was: the decoder, the
+ * gapless moves, the EQ and the spatial stage all still see the song.
  *
- * What survives is everything outside the band: the bass and the kick below it,
- * the cymbals above it. Anything else centred in the vocal range goes with the
- * voice, and a mono track cannot be done this way at all, which is why one
- * bypasses the stage.
+ * ## Why the alignment is measured
  *
- * ## Cost
+ * Subtraction only works when the vocals line up with the music to the sample,
+ * and the stem was decoded by a different decoder than the one playing: the two
+ * can differ by a few milliseconds at the start, and a few milliseconds is
+ * enough to turn a cancellation into a comb. So this never assumes. A
+ * background thread keeps the last [ALIGN_SECONDS] of what is playing and
+ * cross-correlates it against the stem over ±[MAX_LAG_MS] ms; only when the
+ * match is clear ([MIN_MATCH]) does the subtraction glide in, and it glides out
+ * again if the two stop matching.
  *
- * [TAPS] multiply-adds per sample, one channel of filtering, no allocation
- * after [configure]. Nothing that can fail to start, nothing to download.
+ * ## Where it is reading
+ *
+ * The position comes from the sink, block by block, so a seek re-aims the stage
+ * at once. The song's own vocals are used wherever they have been separated to;
+ * before that, and while the song's own are still being made, the quick
+ * stand-in is used, so karaoke takes effect from the first second.
  */
-class KaraokeProcessor : FloatAudioProcessor {
+class KaraokeProcessor(
+    private val source: StemSource = StemSource { id, quick ->
+        KaraokeStems.reader(id, if (quick) KaraokeStems.Store.Quick else KaraokeStems.Store.Full)
+    },
+) : FloatAudioProcessor {
+
+    /** Where the stage gets the vocals for a song: the song's own, or the quick stand-in. */
+    fun interface StemSource {
+        fun reader(id: String, quick: Boolean): KaraokeStem?
+    }
 
     /** Whether the listener has karaoke switched on. */
     @Volatile
     var enabled: Boolean = false
 
-    /** How much of the separated vocal is mixed back in: 0 silent, 1 untouched. */
+    /** How much of the mix is kept: 1 the song untouched, 0 the instrumental. */
     @Volatile
     var vocalGain: Float = DEFAULT_VOCAL_GAIN
         set(value) {
             field = value.coerceIn(0f, 1f)
         }
 
+    /** The song whose vocals are being taken out; set by the service as the queue moves. */
+    @Volatile
+    var trackId: String? = null
+
+    /** The offset the vocals are read at, and the song it was found for (null until they line up). */
+    val alignment: Pair<String?, Long> get() = matchedFor to lag
+
     private var sampleRate = 0
     private var stereo = false
+    private var position = 0L
 
-    private var kernel = FloatArray(0)
-    private var taps = 0
-    private var half = 0
+    private var stem: KaraokeStem? = null
+    private var stemFor: String? = null
+    private var retryAt = 0L
 
-    /** Mids not yet through the filter: [taps] - 1 of history, then the block. */
-    private var midHistory = FloatArray(0)
+    private var vocals = FloatArray(0)
+    private var gain = 0f
 
-    /** Left and right held back by the filter's group delay, so they line up with it. */
-    private var leftHistory = FloatArray(0)
-    private var rightHistory = FloatArray(0)
+    private val ringLock = Any()
+    private var ring = FloatArray(0)
+    private var ringEnd = 0L
+    private var ringFilled = 0
+    private var ringId: String? = null
 
-    /** How much of the band is being taken out right now, 0..1, smoothed. */
-    private var removed = 0f
+    @Volatile private var lag = 0L
+    @Volatile private var matchedFor: String? = null
+    @Volatile private var recheck = true
+    @Volatile private var alignerParked = false
+
+    private val aligner = Thread({ alignLoop() }, "BitChordKaraokeAlign").apply {
+        isDaemon = true
+        start()
+    }
 
     /**
-     * How much of the output is the untouched, undelayed mix, 1..0, while the
-     * stage takes over or hands back. The stage's output is [half] frames later
-     * than its input, so switching between the two is a crossfade rather than a
-     * jump of eleven milliseconds.
+     * Told by the sink where the block about to be processed sits in the song.
+     *
+     * The frame counter is advanced by the blocks themselves and only re-aimed
+     * here, because a timestamp is not a frame count: converting back and forth
+     * through microseconds rounds, and a one-sample error is enough to turn the
+     * cancellation into a comb. So a block that continues where the last one
+     * ended is ignored, and one that does not is a seek.
      */
-    private var blend = 1f
-
-    /** Per-sample approach to the targets, so a switch is a fade and not a click. */
-    private var smoothing = 1f
-
-    /** True while this stage can change the signal. */
-    val isActive: Boolean
-        get() = enabled && stereo && sampleRate > 0 && taps > 0
-
-    /** Frames by which an active stage delays its output. */
-    val latencyFrames: Int
-        get() = if (taps > 0) half else 0
+    fun setPositionUs(presentationTimeUs: Long) {
+        if (presentationTimeUs < 0 || sampleRate <= 0) return
+        val next = presentationTimeUs * sampleRate / 1_000_000L
+        if (abs(next - position) <= SEEK_TOLERANCE_FRAMES) return
+        position = next
+        recheck = true
+    }
 
     override fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
         this.stereo = channelCount == 2
-        val nyquist = sampleRate / 2.0
-        val low = minOf(LOW_HZ, nyquist * 0.25)
-        val high = minOf(HIGH_HZ, nyquist * 0.9)
-        taps = TAPS
-        half = (taps - 1) / 2
-        kernel = designBandPass(low, high, sampleRate.toDouble(), taps)
-        midHistory = FloatArray(taps - 1 + MAX_BLOCK_FRAMES)
-        leftHistory = FloatArray(half + MAX_BLOCK_FRAMES)
-        rightHistory = FloatArray(half + MAX_BLOCK_FRAMES)
-        removed = 0f
-        blend = 1f
-        smoothing = (1.0 - exp(-1.0 / (SMOOTHING_SECONDS * sampleRate))).toFloat()
+        if (vocals.size != MAX_BLOCK_FRAMES * 2) vocals = FloatArray(MAX_BLOCK_FRAMES * 2)
+        synchronized(ringLock) {
+            ring = FloatArray(maxOf(0, sampleRate * ALIGN_SECONDS))
+            ringEnd = 0
+            ringFilled = 0
+            ringId = null
+        }
+        position = 0
+        gain = 0f
+        retryAt = 0
     }
 
     override fun process(block: AudioBlock) {
-        val frames = block.frameCount
-        if (frames == 0 || frames > MAX_BLOCK_FRAMES) return
-        val target = if (isActive) 1f - vocalGain else 0f
-        // Nothing to take out, nothing left fading, and already handing the mix
-        // straight through: the block holds what should come out, so it is not
-        // touched. The histories are still fed, so switching on later has the
-        // audio it needs to line up with.
-        if (target == 0f && removed == 0f && blend == 0f) {
-            remember(block)
+        if (!enabled || !stereo || sampleRate <= 0) {
+
+            gain = 0f
             return
         }
-
-        val samples = block.samples
-        val blendTarget = if (target == 0f) 1f else 0f
-        var gain = removed
-        var mix = blend
-        val step = smoothing
-        val historyOffset = taps - 1
-        val kernel = this.kernel
-        val mid = this.midHistory
-        val left = this.leftHistory
-        val right = this.rightHistory
-        val size = taps
-
-        for (frame in 0 until frames) {
-            val index = frame * 2
-            val l = samples[index]
-            val r = samples[index + 1]
-            mid[historyOffset + frame] = (l + r) * 0.5f
-            left[half + frame] = l
-            right[half + frame] = r
-
-            var band = 0f
-            var tap = historyOffset + frame
-            for (k in 0 until size) {
-                band += kernel[k] * mid[tap - k]
-            }
-
-            gain += (target - gain) * step
-            mix += (blendTarget - mix) * step
-            val wetLeft = left[frame] - gain * band
-            val wetRight = right[frame] - gain * band
-            samples[index] = l * mix + wetLeft * (1f - mix)
-            samples[index + 1] = r * mix + wetRight * (1f - mix)
+        val frames = block.frameCount
+        if (frames <= 0 || frames > MAX_BLOCK_FRAMES) return
+        val id = trackId
+        // The ring holds the mix, so it is written before anything is taken out.
+        remember(block, frames, id)
+        if (id == null) {
+            gain = 0f
+            position += frames
+            return
         }
+        val reader = readerFor(id)
+        if (reader == null) {
+            gain = 0f
+            position += frames
+            return
+        }
+        val real = reader.read(position + lag, frames, vocals)
 
-        removed = gain
-        blend = mix
-        shiftHistory(frames)
+        if (real <= 0) {
+            gain = 0f
+            position += frames
+            return
+        }
+        val target = if (matchedFor == id) 1f else 0f
+        val step = frames.toFloat() / (FADE_SECONDS * sampleRate)
+        gain = if (gain < target) min(target, gain + step) else max(target, gain - step)
+        val take = (1f - vocalGain) * gain
+        if (take > 0f) {
+            val samples = block.samples
+            for (index in 0 until real * 2) samples[index] -= vocals[index] * take
+        }
+        position += frames
+    }
+
+    /** Opens the song's vocals, retrying every quarter second while there are none to open. */
+    private fun readerFor(id: String): KaraokeStem? {
+        val current = stem
+        if (stemFor == id && current != null) return current
+        if (stemFor == id && position < retryAt) return null
+        stemFor = id
+        retryAt = position + sampleRate / 4
+        current?.close()
+        stem = source.reader(id, false) ?: source.reader(id, true)
+        return stem
+    }
+
+    private fun remember(block: AudioBlock, frames: Int, id: String?) {
+        if (id == null) return
+        synchronized(ringLock) {
+            if (ring.isEmpty()) return
+            if (ringId != id) {
+                ringId = id
+                ringEnd = 0
+                ringFilled = 0
+            }
+            val size = ring.size
+            for (index in 0 until frames) {
+                val at = ((ringEnd + index) % size).toInt()
+                ring[at] = (block.samples[index * 2] + block.samples[index * 2 + 1]) * 0.5f
+            }
+            ringEnd += frames
+            ringFilled = min(ringFilled + frames, size)
+        }
     }
 
     override fun flush() {
-        // A seek lands somewhere else in the song; the filter's memory of the
-        // old position would ring into the new one.
-        java.util.Arrays.fill(midHistory, 0f)
-        java.util.Arrays.fill(leftHistory, 0f)
-        java.util.Arrays.fill(rightHistory, 0f)
+        position = 0
+        gain = 0f
+        retryAt = 0
+        recheck = true
+        synchronized(ringLock) {
+            ringEnd = 0
+            ringFilled = 0
+        }
     }
 
     override fun reset() {
+        stem?.close()
+        stem = null
+        stemFor = null
         sampleRate = 0
         stereo = false
-        kernel = FloatArray(0)
-        taps = 0
-        half = 0
-        midHistory = FloatArray(0)
-        leftHistory = FloatArray(0)
-        rightHistory = FloatArray(0)
-        removed = 0f
-        blend = 1f
-        smoothing = 1f
-    }
-
-    /** Feeds the histories without filtering, for the bypassed case. */
-    private fun remember(block: AudioBlock) {
-        val frames = block.frameCount
-        val samples = block.samples
-        val historyOffset = taps - 1
-        for (frame in 0 until frames) {
-            val index = frame * 2
-            midHistory[historyOffset + frame] = (samples[index] + samples[index + 1]) * 0.5f
-            leftHistory[half + frame] = samples[index]
-            rightHistory[half + frame] = samples[index + 1]
+        position = 0
+        gain = 0f
+        vocals = FloatArray(0)
+        synchronized(ringLock) {
+            ring = FloatArray(0)
+            ringEnd = 0
+            ringFilled = 0
+            ringId = null
         }
-        shiftHistory(frames)
     }
 
-    /** Keeps the last [taps] - 1 mids and [half] left/right samples at the front. */
-    private fun shiftHistory(frames: Int) {
-        val keepMid = taps - 1
-        if (keepMid > 0) System.arraycopy(midHistory, frames, midHistory, 0, keepMid)
-        if (half > 0) {
-            System.arraycopy(leftHistory, frames, leftHistory, 0, half)
-            System.arraycopy(rightHistory, frames, rightHistory, 0, half)
+    private fun alignLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        var lastCheck = 0L
+        var misses = 0
+        while (true) {
+            try {
+                Thread.sleep(if (matchedFor == null) 250 else 400)
+            } catch (_: InterruptedException) {
+                return
+            }
+            if (!enabled) {
+                alignerParked = true
+                while (!enabled) {
+                    LockSupport.parkNanos(PARK_NS)
+                    if (Thread.currentThread().isInterrupted) return
+                }
+                alignerParked = false
+                continue
+            }
+            val id = trackId ?: continue
+            val locked = matchedFor == id
+            val now = System.currentTimeMillis()
+            if (locked && !recheck && now - lastCheck < RECHECK_MS) continue
+            lastCheck = now
+            recheck = false
+            val result = alignNow() ?: run {
+                if (locked && ++misses >= 2) {
+                    Log.i(TAG, "$id no longer lines up: vocals left in")
+                    matchedFor = null
+                }
+                continue
+            }
+            misses = 0
+            if (!locked || lag != result.second) {
+                Log.i(TAG, "lined up $id: offset ${result.second} frames, match ${"%.2f".format(result.first)}")
+            }
+        }
+    }
+
+    /**
+     * Compares the last [ALIGN_SECONDS] of what is playing with the stem and
+     * locks on when they clearly match. Returns the match strength and the lag
+     * it settled on, or null when there is nothing to compare yet (or no
+     * match at all).
+     */
+    internal fun alignNow(): Pair<Float, Long>? {
+        val id = trackId ?: return null
+        val window = synchronized(ringLock) {
+            if (ring.isEmpty() || ringId != id || ringFilled < ring.size) return@synchronized null
+            val size = ring.size
+            val copy = FloatArray(size)
+            for (index in 0 until size) copy[index] = ring[((ringEnd - size + index) % size).toInt()]
+            copy to (ringEnd - size)
+        } ?: return null
+        val result = match(id, window.first, window.second) ?: return null
+        if (result.second < MIN_MATCH) return null
+        lag = result.first
+        matchedFor = id
+        return result.second to result.first
+    }
+
+    /**
+     * Where [music], the last [ALIGN_SECONDS] of what is playing, sits in the
+     * song's vocals: the lag in frames that makes them line up, and how well
+     * they match there (1 is the same signal, 0 nothing in common).
+     */
+    private fun match(id: String, music: FloatArray, start: Long): Pair<Long, Float>? {
+        val reader = source.reader(id, false) ?: source.reader(id, true) ?: return null
+        return reader.use { stem ->
+            val maxLag = sampleRate * MAX_LAG_MS / 1000
+            val span = music.size + 2 * maxLag
+            val stereo = FloatArray(span * 2)
+            if (stem.read(start - maxLag, span, stereo) < span - maxLag) return null
+            val vocals = FloatArray(span) { (stereo[it * 2] + stereo[it * 2 + 1]) * 0.5f }
+            var vocalsEnergy = 0.0
+            for (value in vocals) vocalsEnergy += value * value
+            var musicEnergy = 0.0
+            for (value in music) musicEnergy += value * value
+            if (vocalsEnergy / span < 1e-6 || musicEnergy / music.size < 1e-6) return 0L to -1f
+            var size = 1
+            while (size < span) size = size shl 1
+            val fft = KaraokeFft(size)
+            val ar = DoubleArray(size)
+            val ai = DoubleArray(size)
+            val br = DoubleArray(size)
+            val bi = DoubleArray(size)
+            for (index in music.indices) ar[index] = music[index].toDouble()
+            for (index in vocals.indices) br[index] = vocals[index].toDouble()
+            fft.transform(ar, ai)
+            fft.transform(br, bi)
+            // conj(A)·B: c[L] = sum a[n]·b[n+L]
+            for (k in 0 until size) {
+                val re = ar[k] * br[k] + ai[k] * bi[k]
+                val im = ar[k] * bi[k] - ai[k] * br[k]
+                ar[k] = re
+                ai[k] = im
+            }
+            fft.transform(ar, ai, inverse = true)
+            var best = 0
+            var bestValue = Double.NEGATIVE_INFINITY
+            for (lag in 0..2 * maxLag) if (ar[lag] > bestValue) { bestValue = ar[lag]; best = lag }
+            var alignedEnergy = 0.0
+            for (index in best until best + music.size) {
+                val value = vocals.getOrElse(index) { 0f }
+                alignedEnergy += value * value
+            }
+            val rho = (bestValue / sqrt(musicEnergy * alignedEnergy.coerceAtLeast(1e-12))).toFloat()
+            (best - maxLag).toLong() to rho
         }
     }
 
     companion object {
+        private const val TAG = "KaraokeProcessor"
+
         /** Quiet enough to sing over, loud enough to find the melody. */
         const val DEFAULT_VOCAL_GAIN = 0.15f
 
-        /** Below this the bass and the kick live, and they are centred too. */
-        private const val LOW_HZ = 250.0
-
-        /** Above this the cymbals live, and a vocal has little left up there. */
-        private const val HIGH_HZ = 7_000.0
-
-        /**
-         * Long enough that the band edges are steep at 44.1 kHz (about 310 Hz
-         * of transition, so the notch reaches down to ~95 Hz) and short enough
-         * that the delay it costs, 5.8 ms, is inaudible.
-         */
-        private const val TAPS = 511
-
-        /** Kaiser's beta: about 80 dB down in the stopband. */
-        private const val BETA = 7.0
-
-        /** Long enough not to click, short enough to feel immediate. */
-        private const val SMOOTHING_SECONDS = 0.02
-
-        /** The largest block the sink is ever configured with. */
         private const val MAX_BLOCK_FRAMES = 8192
 
-        /**
-         * Windowed-sinc bandpass, linear phase: the impulse response is
-         * symmetric, so every frequency is delayed by exactly (taps - 1) / 2.
-         */
-        private fun designBandPass(lowHz: Double, highHz: Double, fs: Double, taps: Int): FloatArray {
-            val middle = (taps - 1) / 2
-            val low = lowHz / fs
-            val high = highHz / fs
-            val h = FloatArray(taps)
-            val normalisation = besselI0(BETA)
-            for (n in 0 until taps) {
-                val k = (n - middle).toDouble()
-                val ideal = 2.0 * high * sinc(2.0 * high * k) - 2.0 * low * sinc(2.0 * low * k)
-                val ratio = k / middle
-                val window = besselI0(BETA * sqrt((1.0 - ratio * ratio).coerceAtLeast(0.0))) / normalisation
-                h[n] = (ideal * window).toFloat()
-            }
-            return h
-        }
+        /** A block never jumps further than this from where the last one ended. */
+        private const val SEEK_TOLERANCE_FRAMES = 22_050L
 
-        private fun sinc(x: Double): Double =
-            if (abs(x) < 1e-9) 1.0 else sin(PI * x) / (PI * x)
+        /** How much of what is playing is kept to line the vocals up against. */
+        private const val ALIGN_SECONDS = 2
 
-        private fun besselI0(x: Double): Double {
-            var sum = 1.0
-            var term = 1.0
-            val quarter = x * x / 4.0
-            for (k in 1..30) {
-                term *= quarter / (k * k)
-                sum += term
-            }
-            return sum
-        }
+        /** How far the two decodes are allowed to differ. */
+        private const val MAX_LAG_MS = 150
+
+        /** Below this the two are not the same audio, and subtracting would be worse than not. */
+        private const val MIN_MATCH = 0.2f
+
+        /** How often a lined-up song is checked again, in case a seek moved it. */
+        private const val RECHECK_MS = 20_000L
+
+        /** How long the subtraction takes to come in or go out, so neither is a click. */
+        private const val FADE_SECONDS = 0.15f
+
+        private const val PARK_NS = 30_000_000_000L
     }
 }

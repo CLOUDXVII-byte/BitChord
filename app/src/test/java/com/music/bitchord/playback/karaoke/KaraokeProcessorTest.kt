@@ -2,216 +2,207 @@ package com.music.bitchord.playback.karaoke
 
 import com.music.bitchord.playback.audio.AudioBlock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * The karaoke stage's contract, checked on the samples it produces.
+ * The playback stage's contract, on numbers rather than flags.
  *
- * The stage is a filter, so the things that matter are: the frames it is handed
- * come back (never fewer, never more), a centred tone in the vocal's range is
- * what disappears, everything else is left where it was, and switching it on or
- * off is a fade rather than a click.
+ * The song here is two tones: a 300 Hz "voice" and a 1 kHz "band". The stem is
+ * the 300 Hz one, so a working stage leaves the 1 kHz tone and nothing else, and
+ * the difference from it is the error the listener would hear.
  */
 class KaraokeProcessorTest {
 
-    private fun processor(gain: Float = 0f, channels: Int = 2): KaraokeProcessor =
-        KaraokeProcessor().apply {
-            configure(SAMPLE_RATE, channels)
-            vocalGain = gain
-            enabled = true
-        }
+    @get:Rule
+    val folder = TemporaryFolder()
 
-    /** One generator for both channels, called once per frame. */
-    private fun block(frames: Int, value: (Int) -> Float): AudioBlock {
-        val block = AudioBlock(channelCount = 2, capacityFrames = frames)
-        for (frame in 0 until frames) {
-            val sample = value(frame)
-            block.samples[frame * 2] = sample
-            block.samples[frame * 2 + 1] = sample
-        }
-        block.setFrameCount(frames)
-        return block
-    }
-
-    private fun block(frames: Int, left: (Int) -> Float, right: (Int) -> Float): AudioBlock {
-        val block = AudioBlock(channelCount = 2, capacityFrames = frames)
-        for (frame in 0 until frames) {
-            block.samples[frame * 2] = left(frame)
-            block.samples[frame * 2 + 1] = right(frame)
-        }
-        block.setFrameCount(frames)
-        return block
-    }
+    private val rate = 44_100
 
     /**
-     * Runs [seconds] of a tone through in sink-sized blocks and returns the
-     * second half of what came out, by which point the stage has settled.
+     * Aperiodic on purpose: a pure tone correlates with itself equally well at
+     * every period, so a tone would let the aligner lock on to an alias and the
+     * test would be measuring nothing.
      */
-    private fun KaraokeProcessor.runTone(
-        hz: Double,
-        seconds: Double,
-        amplitude: Float = 0.5f,
-    ): FloatArray {
-        val total = (SAMPLE_RATE * seconds).toInt()
-        val collected = ArrayList<Float>(total)
-        var phase = 0
-        while (phase < total) {
-            val frames = minOf(4096, total - phase)
-            val block = block(frames) {
-                (amplitude * sin(2.0 * PI * hz * (phase + it) / SAMPLE_RATE)).toFloat()
-            }
-            process(block)
-            for (frame in 0 until frames) collected.add(block.samples[frame * 2])
-            phase += frames
-        }
-        val from = collected.size / 2
-        return FloatArray(collected.size - from) { collected[from + it] }
+    private fun voice(frame: Int): Float {
+        var hash = frame * -1640531535 + 1013904223
+        hash = hash xor (hash ushr 16)
+        hash *= 0x7feb352d
+        hash = hash xor (hash ushr 15)
+        return ((hash and 0xFFFF) / 65535f - 0.5f) * 0.6f
     }
 
-    private fun rms(values: FloatArray): Double {
-        if (values.isEmpty()) return 0.0
-        var sum = 0.0
-        for (value in values) sum += value.toDouble() * value
-        return sqrt(sum / values.size)
-    }
+    private fun band(frame: Int) = (0.4 * sin(2.0 * PI * 1_000.0 * frame / rate)).toFloat()
 
-    @Test
-    fun `off leaves the block untouched`() {
-        val processor = KaraokeProcessor().apply { configure(SAMPLE_RATE, 2) }
-        val input = block(512) { 0.25f }
-        processor.process(input)
-        assertEquals(512, input.frameCount)
-        assertEquals(0.25f, input.samples[0], 0f)
-        assertEquals(0.25f, input.samples[1023], 0f)
-    }
+    private fun mix(frame: Int) = voice(frame) + band(frame)
 
-    @Test
-    fun `a mono stream is left alone even when on`() {
-        val processor = KaraokeProcessor().apply {
-            configure(SAMPLE_RATE, 1)
-            enabled = true
-            vocalGain = 0f
-        }
-        val input = block(512) { -0.5f }
-        processor.process(input)
-        assertEquals(-0.5f, input.samples[7], 0f)
-    }
-
-    @Test
-    fun `the frame count never changes`() {
-        val processor = processor()
-        for (frames in intArrayOf(1, 17, 256, 1024, 4096)) {
-            val input = block(frames) { 0.1f }
-            processor.process(input)
-            assertEquals("a filter must not change how much audio there is", frames, input.frameCount)
-        }
-    }
-
-    @Test
-    fun `a centred tone in the vocal band is cancelled`() {
-        val processor = processor(gain = 0f)
-        val tail = processor.runTone(hz = 1_000.0, seconds = 1.0)
-        val ratio = rms(tail) / (0.5 / sqrt(2.0))
-        assertTrue("the vocal band should be gone, left $ratio of it", ratio < 0.05)
-    }
-
-    @Test
-    fun `a centred bass tone survives`() {
-        val processor = processor(gain = 0f)
-        val tail = processor.runTone(hz = 60.0, seconds = 1.0)
-        val ratio = rms(tail) / (0.5 / sqrt(2.0))
-        assertTrue("the bass must stay, only $ratio of it left", ratio > 0.8)
-    }
-
-    @Test
-    fun `side content passes through untouched`() {
-        // Left and right are opposites, so there is nothing in the middle to
-        // take out. The stage's own delay still applies, so the comparison is
-        // against the input that many frames earlier.
-        val processor = processor(gain = 0f)
-        val tone: (Int) -> Float = { (0.4 * sin(2.0 * PI * 1_000.0 * it / SAMPLE_RATE)).toFloat() }
-        val frames = 4096
-        // Past the crossfade from dry to filtered.
-        repeat(12) { processor.process(block(4096, tone, { -tone(it) })) }
-        val input = block(frames, tone, { -tone(it) })
-        val original = input.samples.copyOf()
-        processor.process(input)
-        val delay = processor.latencyFrames
-        for (frame in delay until frames) {
-            for (channel in 0 until 2) {
-                val index = frame * 2 + channel
-                assertEquals(
-                    "side channel changed at $index",
-                    original[(frame - delay) * 2 + channel],
-                    input.samples[index],
-                    1e-6f,
-                )
-            }
-        }
-    }
-
-    @Test
-    fun `gain one leaves the mix alone`() {
-        val processor = processor(gain = 1f)
-        val frames = 4096
-        val input = block(frames) { (0.4 * sin(2.0 * PI * 1_000.0 * it / SAMPLE_RATE)).toFloat() }
-        val original = input.samples.copyOf()
-        processor.process(input)
-        // Nothing is being taken out, so there is nothing to line up: the mix
-        // comes back as it went in, with no delay at all.
+    /** A vocals stem, delayed by [shift] frames relative to the mix it was made from. */
+    private fun stemFile(frames: Int, shift: Int = 0): Pair<File, KaraokeStem.Meta> {
+        val file = folder.newFile()
+        val bytes = ByteArray(frames * 4)
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         for (frame in 0 until frames) {
-            assertEquals(original[frame * 2], input.samples[frame * 2], 1e-6f)
+            val value = voice(frame - shift)
+            buffer.putShort((value * 32767f).toInt().toShort())
+            buffer.putShort((value * 32767f).toInt().toShort())
+        }
+        file.writeBytes(bytes)
+        return file to KaraokeStem.Meta(rate, frames.toLong())
+    }
+
+    private fun source(file: File, meta: KaraokeStem.Meta) = KaraokeProcessor.StemSource { _, _ ->
+        KaraokeStem.open(file, null, meta)
+    }
+
+    private fun block(startFrame: Int, frames: Int): AudioBlock {
+        val block = AudioBlock(channelCount = 2, capacityFrames = frames)
+        for (frame in 0 until frames) {
+            val value = mix(startFrame + frame)
+            block.samples[frame * 2] = value
+            block.samples[frame * 2 + 1] = value
+        }
+        block.setFrameCount(frames)
+        return block
+    }
+
+    private fun KaraokeProcessor.play(
+        from: Int,
+        until: Int,
+        frames: Int = 1024,
+        onBlock: (AudioBlock, Int) -> Unit = { _, _ -> },
+    ) {
+        var frame = from
+        while (frame < until) {
+            val block = block(frame, frames)
+            setPositionUs(frame * 1_000_000L / rate)
+            process(block)
+            onBlock(block, frame)
+            frame += frames
         }
     }
 
     @Test
-    fun `switching on fades rather than steps`() {
-        val processor = KaraokeProcessor().apply { configure(SAMPLE_RATE, 2) }
-        processor.vocalGain = 0f
-        var phase = 0
-        val tone: () -> Float = {
-            val value = (0.5 * sin(2.0 * PI * 1_000.0 * phase / SAMPLE_RATE)).toFloat()
-            phase++
-            value
-        }
-        // A continuous tone, played with karaoke off and then switched on.
-        val before = block(2048) { tone() }
-        processor.process(before)
+    fun `the voice comes out and the rest of the song stays`() {
+        val (file, meta) = stemFile(rate * 4)
+        val processor = KaraokeProcessor(source(file, meta))
+        processor.configure(rate, 2)
         processor.enabled = true
-        val after = block(2048) { tone() }
-        processor.process(after)
+        processor.vocalGain = 0f
+        processor.trackId = "song"
 
-        var biggest = 0f
-        var previous = before.samples[(2048 - 1) * 2]
-        for (frame in 0 until 2048) {
-            val now = after.samples[frame * 2]
-            biggest = maxOf(biggest, abs(now - previous))
-            previous = now
+        var aligned: Pair<Float, Long>? = null
+        var error = 0f
+        processor.play(0, rate * 3) { block, start ->
+            if (aligned == null && start >= rate * 2) aligned = processor.alignNow()
+            if (start >= rate * 5 / 2) {
+                for (frame in 0 until block.frameCount) {
+                    error = max(error, abs(block.samples[frame * 2] - band(start + frame)))
+                }
+            }
         }
-        // The tone's own steepest step is 2*pi*f/sr * amplitude; a click is
-        // far larger than that.
-        val ownStep = (2.0 * PI * 1_000.0 / SAMPLE_RATE * 0.5).toFloat()
-        assertTrue("a switch must not click, biggest step $biggest", biggest < ownStep * 1.5f)
+        assertNotNull("two seconds of music must be enough to line the vocals up", aligned)
+        assertTrue("the output should be the band alone, worst error was $error", error < 0.01f)
     }
 
     @Test
-    fun `flush clears the filter's memory`() {
-        val processor = processor(gain = 0f)
-        processor.runTone(hz = 1_000.0, seconds = 0.2)
-        processor.flush()
-        val silence = block(256) { 0f }
-        processor.process(silence)
-        for (index in 0 until 512) {
-            assertEquals("the old position must not ring on", 0f, silence.samples[index], 1e-7f)
+    fun `a stem that does not line up is not taken out`() {
+        // Noise rather than the voice: the correlation cannot lock on.
+        val file = folder.newFile()
+        val random = java.util.Random(7)
+        val bytes = ByteArray(rate * 2 * 4)
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(rate * 2 * 2) { buffer.putShort((random.nextFloat() * 2f - 1f).times(8000).toInt().toShort()) }
+        file.writeBytes(bytes)
+        val processor = KaraokeProcessor(source(file, KaraokeStem.Meta(rate, rate * 2L)))
+        processor.configure(rate, 2)
+        processor.enabled = true
+        processor.vocalGain = 0f
+        processor.trackId = "song"
+
+        var aligned: Pair<Float, Long>? = null
+        var error = 0f
+        processor.play(0, rate * 2 + rate / 2) { block, start ->
+            if (aligned == null && start >= rate * 2) aligned = processor.alignNow()
+            if (start >= rate * 2) {
+                for (frame in 0 until block.frameCount) {
+                    error = max(error, abs(block.samples[frame * 2] - mix(start + frame)))
+                }
+            }
         }
+        assertTrue("unrelated audio must not be treated as the voice", aligned == null)
+        assertTrue("the song must play untouched, worst error was $error", error < 1e-4f)
     }
 
-    private companion object {
-        const val SAMPLE_RATE = 44_100
+    @Test
+    fun `a stem that is late by ten milliseconds is still lined up`() {
+        val shift = rate / 100
+        val (file, meta) = stemFile(rate * 4, shift = shift)
+        val processor = KaraokeProcessor(source(file, meta))
+        processor.configure(rate, 2)
+        processor.enabled = true
+        processor.vocalGain = 0f
+        processor.trackId = "song"
+
+        var aligned: Pair<Float, Long>? = null
+        var error = 0f
+        processor.play(0, rate * 3) { block, start ->
+            if (aligned == null && start >= rate * 2) aligned = processor.alignNow()
+            if (start >= rate * 5 / 2) {
+                for (frame in 0 until block.frameCount) {
+                    error = max(error, abs(block.samples[frame * 2] - band(start + frame)))
+                }
+            }
+        }
+        assertNotNull("a ten millisecond offset must still match", aligned)
+        assertEquals("the stem must be read ahead by the offset", shift.toLong(), aligned!!.second)
+        assertTrue("the offset must be compensated, worst error was $error", error < 0.01f)
+    }
+
+    @Test
+    fun `level one leaves the song as it is`() {
+        val (file, meta) = stemFile(rate * 4)
+        val processor = KaraokeProcessor(source(file, meta))
+        processor.configure(rate, 2)
+        processor.enabled = true
+        processor.vocalGain = 1f
+        processor.trackId = "song"
+
+        var error = 0f
+        processor.play(0, rate * 2 + rate / 2) { block, start ->
+            if (start == rate * 2) processor.alignNow()
+            if (start >= rate * 2) {
+                for (frame in 0 until block.frameCount) {
+                    error = max(error, abs(block.samples[frame * 2] - mix(start + frame)))
+                }
+            }
+        }
+        assertTrue("level one is the song untouched, worst error was $error", error < 1e-4f)
+    }
+
+    @Test
+    fun `no stem means the song plays untouched`() {
+        val processor = KaraokeProcessor(KaraokeProcessor.StemSource { _, _ -> null })
+        processor.configure(rate, 2)
+        processor.enabled = true
+        processor.vocalGain = 0f
+        processor.trackId = "song"
+
+        var error = 0f
+        processor.play(0, rate / 2) { block, start ->
+            for (frame in 0 until block.frameCount) {
+                error = max(error, abs(block.samples[frame * 2] - mix(start + frame)))
+            }
+        }
+        assertTrue("nothing to take out, nothing taken, worst error was $error", error < 1e-4f)
     }
 }

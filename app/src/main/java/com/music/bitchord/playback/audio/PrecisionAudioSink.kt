@@ -409,6 +409,10 @@ class PrecisionAudioSink(
                 silenceUntilHandover(inArm, loopBlockUs, decodedFrames)
             }
 
+            // Karaoke reads the prepared instrumental at the position this
+            // block belongs to, so it stays in step through seeks.
+            dspChain.karaoke.setPositionUs(presentationTimeUs)
+
             // Process normalized Float32 samples through custom DSP chain
             dspChain.process(audioBlock)
 
