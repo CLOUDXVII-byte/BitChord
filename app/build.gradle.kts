@@ -68,6 +68,13 @@ val addonAuthServer: String = (
 // See the root build.gradle.kts: one version for the phone and its watch app.
 val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
 
+/*
+ * The dev channel's application id: not the shipped one, so it installs next to
+ * the app already on the device. Spelled out rather than derived, because it is
+ * what a tester is told to look for in `pm list packages`.
+ */
+val devApplicationId = "debug.bitchord.com"
+
 android {
     namespace = "com.music.bitchord"
     // InnerTubeX's AAR requires compiling against 37; targetSdk (runtime behaviour) stays 36.
@@ -137,10 +144,11 @@ android {
     // dev/prod dimension exists purely to let both sit installed side by side
     // on the same device instead of the dev build overwriting the prod one.
     flavorDimensions += "env"
+
     productFlavors {
         create("dev") {
             dimension = "env"
-            applicationId = "com.dev.bitchord"
+            applicationId = devApplicationId
             resValue("string", "app_name", "BitChord Dev")
         }
         create("prod") {
@@ -509,10 +517,10 @@ val verifyDevInstall = tasks.register("verifyDevInstall") {
             .drop(1)
             .mapNotNull { line -> line.split('\t').takeIf { it.size == 2 && it[1] == "device" }?.get(0) }
         serials.forEach { serial ->
-            logger.lifecycle("verifyDevInstall: compiling com.dev.bitchord on $serial")
+            logger.lifecycle("verifyDevInstall: compiling $devApplicationId on $serial")
             ProcessBuilder(
                 adbPath, "-s", serial, "shell", "cmd", "package", "compile",
-                "-m", "verify", "-f", "com.dev.bitchord",
+                "-m", "verify", "-f", devApplicationId,
             ).inheritIO().start().waitFor()
         }
     }
