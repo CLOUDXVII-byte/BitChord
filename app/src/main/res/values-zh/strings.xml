@@ -1647,6 +1647,8 @@
     <string name="karaoke_delete_model">删除模型</string>
     <string name="karaoke_bit_perfect_note">开启卡拉OK时会关闭位完美输出</string>
     <string name="karaoke_running">正在 %1$s 上分离</string>
+    <string name="karaoke_running_speed">Separating on %1$s · %2$.1f× real time</string>
+    <string name="karaoke_fallback">This device separates at %1$.1f× real time, slower than the song — using the fast filter instead</string>
     <string name="karaoke_starting">正在打开分离模型…</string>
     <string name="karaoke_start_failed">此设备无法启动分离模型。</string>
 </resources>

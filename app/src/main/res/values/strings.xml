@@ -306,6 +306,8 @@
     <string name="karaoke_delete_model">Delete model</string>
     <string name="karaoke_bit_perfect_note">Bit-perfect output is switched off while karaoke is on</string>
     <string name="karaoke_running">Separating on %1$s</string>
+    <string name="karaoke_running_speed">Separating on %1$s · %2$.1f× real time</string>
+    <string name="karaoke_fallback">This device separates at %1$.1f× real time, slower than the song — using the fast filter instead</string>
     <string name="karaoke_starting">Opening the separation model…</string>
     <string name="karaoke_start_failed">The separation model could not start on this device.</string>
     <string name="skip_silence_float_subtitle">Unavailable on 32-bit float output</string>

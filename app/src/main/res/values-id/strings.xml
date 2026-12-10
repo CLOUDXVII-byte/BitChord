@@ -1647,6 +1647,8 @@
     <string name="karaoke_delete_model">Hapus model</string>
     <string name="karaoke_bit_perfect_note">Output bit-perfect dimatikan selama karaoke aktif</string>
     <string name="karaoke_running">Memisahkan di %1$s</string>
+    <string name="karaoke_running_speed">Separating on %1$s · %2$.1f× real time</string>
+    <string name="karaoke_fallback">This device separates at %1$.1f× real time, slower than the song — using the fast filter instead</string>
     <string name="karaoke_starting">Membuka model pemisahan…</string>
     <string name="karaoke_start_failed">Model pemisahan tidak dapat dijalankan di perangkat ini.</string>
 </resources>

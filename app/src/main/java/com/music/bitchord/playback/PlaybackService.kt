@@ -50,7 +50,10 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import com.music.bitchord.playback.karaoke.KaraokeModels
+import com.music.bitchord.playback.karaoke.KaraokeRuntime
 import com.music.bitchord.playback.karaoke.KaraokeProcessor
+import com.music.bitchord.playback.karaoke.OnnxKaraokeSeparator
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -681,9 +684,16 @@ class PlaybackService : MediaLibraryService() {
     private val transitionFilterA = TransitionFilterProcessor()
     private val transitionFilterB = TransitionFilterProcessor()
 
-    /** Karaoke, one per player: each keeps its own filter state. */
+    /**
+     * Karaoke, one per player for the same reason as every other stage: each
+     * sink keeps its own ring buffers and its own window in flight. The
+     * separator itself is shared, so a crossfade does not open the weights
+     * twice -- see [OnnxKaraokeSeparator].
+     */
     private val karaokeProcessorA = KaraokeProcessor()
     private val karaokeProcessorB = KaraokeProcessor()
+    @Volatile private var karaokeSeparator: OnnxKaraokeSeparator? = null
+    private var karaokeJob: Job? = null
 
     /** The bit-perfect mode karaoke displaced, restored when it is switched off. */
     private var karaokeDisplacedBitPerfect: BitPerfectMode? = null
@@ -8144,13 +8154,17 @@ class PlaybackService : MediaLibraryService() {
     /**
      * Karaoke follows two settings: the switch, and the vocal level.
      *
-     * There is nothing to open and nothing to wait for: the stage is a filter
-     * over the mix, so turning it on is a flag and the next block is already
-     * the answer. Bit-perfect output is put aside while karaoke is on and
-     * restored when it is off, because that path hands the DAC the decoder's
-     * own bytes and skips every stage after it.
+     * The model is opened the first time karaoke is turned on and kept open
+     * across tracks, because a session load is a second or two of reading 90 MB
+     * and the next song should not pay for it again. Turning karaoke off closes
+     * it, which is the only way the memory comes back.
+     *
+     * Bit-perfect output is put aside while karaoke is on and restored when it
+     * is off: that path hands the DAC the decoder's own bytes and skips every
+     * stage after it, so separation could not be heard through it at all.
      */
     private fun observeKaraoke() {
+        KaraokeModels.install(this)
         scope.launch {
             AppSettings.karaokeVocalGain.collect { gain ->
                 karaokeProcessorA.vocalGain = gain
@@ -8160,20 +8174,118 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             AppSettings.karaokeEnabled.collect { on -> applyKaraoke(on) }
         }
+        scope.launch {
+            // A model that arrives while the switch is already on -- an import
+            // finishing, or a download completing -- starts the effect without
+            // asking the listener to toggle twice.
+            KaraokeModels.state.collect { state ->
+                if (state is KaraokeModels.State.Ready && AppSettings.karaokeEnabled.value) {
+                    applyKaraoke(true)
+                }
+            }
+        }
     }
 
     private fun applyKaraoke(on: Boolean) {
-        karaokeProcessorA.vocalGain = AppSettings.karaokeVocalGain.value
-        karaokeProcessorB.vocalGain = AppSettings.karaokeVocalGain.value
-        karaokeProcessorA.enabled = on
-        karaokeProcessorB.enabled = on
-        if (on) {
-            karaokeDisplacedBitPerfect = AppSettings.bitPerfectMode.value.takeIf { it != BitPerfectMode.OFF }
-            if (karaokeDisplacedBitPerfect != null) AppSettings.setBitPerfectMode(BitPerfectMode.OFF)
-        } else {
+        if (!on) {
+            karaokeJob?.cancel()
+            karaokeJob = null
+            karaokeProcessorA.enabled = false
+            karaokeProcessorB.enabled = false
+            karaokeProcessorA.attach(null)
+            karaokeProcessorB.attach(null)
+            karaokeSeparator = null
+            KaraokeRuntime.set(KaraokeRuntime.Status.Off)
             karaokeDisplacedBitPerfect?.let { mode ->
                 karaokeDisplacedBitPerfect = null
                 AppSettings.setBitPerfectMode(mode)
+            }
+            return
+        }
+        karaokeProcessorA.vocalGain = AppSettings.karaokeVocalGain.value
+        karaokeProcessorB.vocalGain = AppSettings.karaokeVocalGain.value
+        if (karaokeSeparator != null) {
+            karaokeProcessorA.enabled = true
+            karaokeProcessorB.enabled = true
+            karaokeSeparator?.let {
+                KaraokeRuntime.set(
+                    KaraokeRuntime.Status.Running(
+                        provider = it.provider,
+                        speed = karaokeProcessorA.speedFactor,
+                        fallback = karaokeProcessorA.mode == KaraokeProcessor.Mode.Fast,
+                    ),
+                )
+            }
+            return
+        }
+        if (karaokeJob?.isActive == true) return
+        karaokeJob = scope.launch {
+            val file = KaraokeModels.file()
+            if (file == null || !KaraokeModels.isReady()) {
+                KaraokeRuntime.set(KaraokeRuntime.Status.Off)
+                return@launch
+            }
+            KaraokeRuntime.set(KaraokeRuntime.Status.Starting)
+            val opened = withContext(Dispatchers.IO) {
+                OnnxKaraokeSeparator.open(
+                    file,
+                    predictsVocal = KaraokeModels.MODEL.predictsVocal,
+                    threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+                )
+            }
+            val separator = when (opened) {
+                is OnnxKaraokeSeparator.OpenResult.Opened -> opened.separator
+                is OnnxKaraokeSeparator.OpenResult.Failed -> {
+                    KaraokeRuntime.set(KaraokeRuntime.Status.Failed(opened.reason))
+                    return@launch
+                }
+            }
+            karaokeDisplacedBitPerfect = AppSettings.bitPerfectMode.value.takeIf { it != BitPerfectMode.OFF }
+            if (karaokeDisplacedBitPerfect != null) AppSettings.setBitPerfectMode(BitPerfectMode.OFF)
+            karaokeSeparator = separator
+            karaokeProcessorA.attach(separator)
+            karaokeProcessorB.attach(separator)
+            // Whether the model may sit in the pipeline at all is a property of
+            // the device, not of the song: time it once, on silence, before any
+            // audio depends on it. A model slower than the song would hold the
+            // track for ever, so it steps aside for the filter instead.
+            val speed = withContext(Dispatchers.Default) { karaokeProcessorA.probe(separator) }
+            val mode = if (speed > 0f && speed < KaraokeProcessor.KEEP_UP_FACTOR) {
+                KaraokeProcessor.Mode.Fast
+            } else {
+                KaraokeProcessor.Mode.Model
+            }
+            karaokeProcessorA.setMode(mode)
+            karaokeProcessorB.setMode(mode)
+            karaokeProcessorA.enabled = true
+            karaokeProcessorB.enabled = true
+            val provider = separator.provider
+            val report: (String?) -> Unit = { problem ->
+                if (problem == null) {
+                    KaraokeRuntime.set(
+                        KaraokeRuntime.Status.Running(
+                            provider = provider,
+                            speed = karaokeProcessorA.speedFactor,
+                            fallback = karaokeProcessorA.mode == KaraokeProcessor.Mode.Fast,
+                        ),
+                    )
+                } else {
+                    KaraokeRuntime.set(KaraokeRuntime.Status.Failed(problem))
+                }
+            }
+            karaokeProcessorA.onSeparationProblem = report
+            karaokeProcessorB.onSeparationProblem = report
+            KaraokeRuntime.set(
+                KaraokeRuntime.Status.Running(
+                    provider = provider,
+                    speed = speed,
+                    fallback = mode == KaraokeProcessor.Mode.Fast,
+                ),
+            )
+            // The sink is holding frames from before the switch; a seek to the
+            // current position is what makes it drop them.
+            player?.let { live ->
+                if (live.playbackState == Player.STATE_READY) live.seekTo(live.currentPosition)
             }
         }
     }

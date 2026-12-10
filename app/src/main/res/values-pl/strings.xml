@@ -1728,6 +1728,8 @@
     <string name="karaoke_delete_model">Usuń model</string>
     <string name="karaoke_bit_perfect_note">Wyjście bit-perfect jest wyłączone, gdy karaoke jest włączone</string>
     <string name="karaoke_running">Separacja na %1$s</string>
+    <string name="karaoke_running_speed">Separating on %1$s · %2$.1f× real time</string>
+    <string name="karaoke_fallback">This device separates at %1$.1f× real time, slower than the song — using the fast filter instead</string>
     <string name="karaoke_starting">Otwieranie modelu separacji…</string>
     <string name="karaoke_start_failed">Nie udało się uruchomić modelu separacji na tym urządzeniu.</string>
 </resources>

@@ -1633,6 +1633,8 @@
     <string name="karaoke_delete_model">Modeli sil</string>
     <string name="karaoke_bit_perfect_note">Karaoke açıkken bit-perfect çıkış kapatılır</string>
     <string name="karaoke_running">%1$s üzerinde ayırma</string>
+    <string name="karaoke_running_speed">Separating on %1$s · %2$.1f× real time</string>
+    <string name="karaoke_fallback">This device separates at %1$.1f× real time, slower than the song — using the fast filter instead</string>
     <string name="karaoke_starting">Ayırma modeli açılıyor…</string>
     <string name="karaoke_start_failed">Ayırma modeli bu cihazda başlatılamadı.</string>
 </resources>

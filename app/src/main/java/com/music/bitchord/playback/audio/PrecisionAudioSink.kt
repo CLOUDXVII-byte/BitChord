@@ -162,6 +162,19 @@ class PrecisionAudioSink(
      */
     private var delegateOffsetUs = 0L
 
+    /**
+     * Karaoke's output clock, µs: the presentation time of the first block fed
+     * to the chain since the last flush.
+     *
+     * The karaoke stage hands frames back later than it takes them in — a
+     * window has to be full before it can be separated — so output no longer
+     * lines up with the block that produced it. Anchoring a clock here and
+     * advancing it by frames actually emitted keeps every frame stamped with
+     * the media time it belongs to, which is what holds the lyric playhead and
+     * the audio together while the pipeline is a window deep.
+     */
+    private var karaokeTimelineUs = C.TIME_UNSET
+    private var karaokeEmittedFrames = 0L
 
     private val loopScratch = FloatArray(AudioBlock.DEFAULT_CAPACITY_FRAMES * 2)
 
@@ -375,6 +388,11 @@ class PrecisionAudioSink(
             if (availableFrames <= 0) break
 
             val framesToRead = minOf(availableFrames, audioBlock.capacityFrames)
+            // Separation runs behind real time by one window. Once its input
+            // ring is full the renderer is told to wait, because the
+            // alternative -- dropping frames from the head of the ring -- is a
+            // cut in the music that no one asked for.
+            if (dspChain.karaoke.isActive && !dspChain.karaoke.hasRoom(framesToRead)) return false
             val decodedFrames = PcmBoundary.decode(
                 inputBuffer = inputBuffer,
                 encoding = inEncoding,
@@ -403,14 +421,36 @@ class PrecisionAudioSink(
 
             val loopBlockUs = advanceTimestamp(presentationTimeUs, framesEmittedForInput)
             var tookOverHere = false
-            if (outArm != null) {
-                tookOverHere = spliceLoop(outArm, loopBlockUs, decodedFrames)
-            } else if (inArm != null) {
-                silenceUntilHandover(inArm, loopBlockUs, decodedFrames)
+            // Karaoke and the Automix loop mix are mutually exclusive: both
+            // rebuild the signal, and splicing one into the other's output
+            // would feed separated audio back through separation.
+            val karaokeActive = dspChain.karaoke.isActive
+            // The clock starts at the first block after a flush, which is the
+            // media time the first separated frames belong to. Anchoring at
+            // the block that happens to complete a window would stamp them a
+            // window late.
+            if (karaokeActive && karaokeTimelineUs == C.TIME_UNSET) {
+                karaokeTimelineUs = presentationTimeUs
+            }
+            if (!karaokeActive) {
+                if (outArm != null) {
+                    tookOverHere = spliceLoop(outArm, loopBlockUs, decodedFrames)
+                } else if (inArm != null) {
+                    silenceUntilHandover(inArm, loopBlockUs, decodedFrames)
+                }
             }
 
             // Process normalized Float32 samples through custom DSP chain
             dspChain.process(audioBlock)
+
+            if (karaokeActive) {
+                // The stage keeps the input either way; only the output side
+                // is asynchronous, and it may still be empty on this pass.
+                framesEmittedForInput += decodedFrames
+                if (audioBlock.frameCount == 0) continue
+                if (!writeKaraokeBlock(presentationTimeUs, inEncoding, outEncoding)) return false
+                continue
+            }
 
             // Encode processed samples to target PCM output buffer (Float32 or PCM16)
             outputByteBuffer.clear()
@@ -638,6 +678,41 @@ class PrecisionAudioSink(
     }
 
     /** [frames] of silence, timed as the next frames on the delegate's clock. */
+    /**
+     * Encodes and hands one separated block to the delegate.
+     *
+     * Stamped from the karaoke clock rather than the current decoder buffer,
+     * because these frames belong to a window that finished separating after
+     * the block that produced them was consumed. Returns false when the
+     * delegate took only part of it, which backpressures the renderer exactly
+     * as it does on the ordinary path.
+     */
+    private fun writeKaraokeBlock(
+        presentationTimeUs: Long,
+        inEncoding: PcmEncoding,
+        outEncoding: PcmEncoding,
+    ): Boolean {
+        val frames = audioBlock.frameCount
+        outputByteBuffer.clear()
+        PcmBoundary.encode(
+            sourceBlock = audioBlock,
+            encoding = outEncoding,
+            outputBuffer = outputByteBuffer,
+            dither = outEncoding == PcmEncoding.PCM_16BIT && inEncoding != PcmEncoding.PCM_16BIT,
+        )
+        outputByteBuffer.flip()
+        val blockUs = advanceTimestamp(karaokeTimelineUs, karaokeEmittedFrames)
+        if (blockUs != C.TIME_UNSET && configuredSampleRate > 0) {
+            processedEndUs = blockUs + Util.sampleCountToDurationUs(frames.toLong(), configuredSampleRate)
+        }
+        pendingPresentationTimeUs = blockUs
+        // Access units describe a decoder buffer; separated frames arrive
+        // across buffers, so there is no honest count to report.
+        pendingAccessUnitCount = 0
+        karaokeEmittedFrames += frames
+        val consumed = delegate.handleBuffer(outputByteBuffer, blockUs, 0)
+        return consumed && !outputByteBuffer.hasRemaining()
+    }
 
     private fun writeSilence(frames: Int, trackBlockUs: Long, outEncoding: PcmEncoding): Boolean {
         if (outputByteBuffer.hasRemaining()) {
@@ -660,6 +735,8 @@ class PrecisionAudioSink(
 
     override fun flush() {
         processedEndUs = C.TIME_UNSET
+        karaokeTimelineUs = C.TIME_UNSET
+        karaokeEmittedFrames = 0L
         dspChain.transition.leadUs = 0L
         loopInterrupted()
         streaming = false
@@ -678,6 +755,8 @@ class PrecisionAudioSink(
 
     override fun reset() {
         processedEndUs = C.TIME_UNSET
+        karaokeTimelineUs = C.TIME_UNSET
+        karaokeEmittedFrames = 0L
         dspChain.transition.leadUs = 0L
         loopInterrupted()
         streaming = false
@@ -730,12 +809,26 @@ class PrecisionAudioSink(
     }
 
     override fun playToEndOfStream() {
+        // Karaoke holds the last overlap of the stream back until a following
+        // window can be blended with it, and there is no following window at
+        // end of stream. It goes out here, before the delegate plays out.
+        if (isPrecisionActive && dspChain.karaoke.isActive) drainKaraokeTail()
         if (isPrecisionActive && outputByteBuffer.hasRemaining()) {
             delegate.handleBuffer(outputByteBuffer, pendingPresentationTimeUs, pendingAccessUnitCount)
         }
         delegate.playToEndOfStream()
     }
 
+    private fun drainKaraokeTail() {
+        val outEncoding = targetOutputEncoding ?: return
+        while (true) {
+            val produced = dspChain.karaoke.drainTail(audioBlock.samples, audioBlock.capacityFrames)
+            if (produced <= 0) return
+            audioBlock.setFrameCount(produced)
+            dspChain.processAfterKaraoke(audioBlock)
+            if (!writeKaraokeBlock(C.TIME_UNSET, inputPcmEncoding ?: outEncoding, outEncoding)) return
+        }
+    }
 
     override fun isEnded(): Boolean {
         if (isPrecisionActive && outputByteBuffer.hasRemaining()) {

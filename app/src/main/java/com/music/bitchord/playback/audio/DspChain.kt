@@ -34,8 +34,12 @@ import com.music.bitchord.playback.TransitionFilterProcessor
  */
 class DspChain(
     /**
-     * Karaoke first: it has to see the mix the decoder produced, not one
-     * already shaped by the equaliser or widened by the spatial stage.
+     * Karaoke first: separation has to see the mix the decoder produced, not
+     * one already shaped by the equaliser or widened by the spatial stage.
+     * Its limiter coverage still comes from the end of the chain.
+     *
+     * May return zero frames while a window is being separated; [process]
+     * stops there and the sink holds the difference.
      */
     val karaoke: KaraokeProcessor = KaraokeProcessor(),
     val spatial: SpatialAudioProcessor = SpatialAudioProcessor(),
@@ -66,6 +70,21 @@ class DspChain(
         if (block.frameCount == 0) return
 
         karaoke.process(block)
+        // Nothing to pass on yet: the karaoke stage is holding this window
+        // until the next one is separated, and the stages below must not run
+        // on an empty block.
+        if (block.frameCount == 0) return
+        processAfterKaraoke(block)
+    }
+
+    /**
+     * Everything downstream of the karaoke stage.
+     *
+     * Split out because the sink drains karaoke's held-back tail at end of
+     * stream, and those frames must still be shaped by the equaliser and
+     * limiter without being fed back through separation.
+     */
+    fun processAfterKaraoke(block: AudioBlock) {
         if (block.frameCount == 0) return
 
         if (BuildConfig.DEBUG) {
