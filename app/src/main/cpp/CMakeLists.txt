@@ -64,19 +64,6 @@ target_include_directories(bitchord_loopmix PRIVATE
 target_compile_options(bitchord_loopmix PRIVATE -O3 -ffast-math -fvisibility=hidden -Wno-unused-parameter)
 target_link_options(bitchord_loopmix PRIVATE "-Wl,-z,max-page-size=16384")
 
-# Karaoke's complex STFT front end for the MDX-Net separation model. The model
-# itself runs through ONNX Runtime on the Kotlin side; this only turns PCM into
-# the [4, dim_f, frames] tensor it reads and back again. Fast-math is off for
-# the same reason as the analyser: the inverse transform is checked against an
-# exact reconstruction and phase cancellation downstream is sensitive to it.
-add_library(bitchord_karaoke SHARED
-    ${BITCHORD_NATIVE_DIR}/karaoke/spectrogram.cpp
-    jni/karaoke_jni.cpp
-)
-target_include_directories(bitchord_karaoke PRIVATE ${BITCHORD_NATIVE_DIR})
-target_compile_options(bitchord_karaoke PRIVATE -O3 -fno-fast-math -fvisibility=hidden)
-target_link_options(bitchord_karaoke PRIVATE "-Wl,-z,max-page-size=16384")
-
 # DSD playback (DSF/DFF). The decimator turns 1-bit DSD into float PCM for
 # DsdExtractor; DST is the lossless compression SACD rips use inside DFF.
 # DST is LGPL (see dsd/dst/NOTICE.md), so it is a library of its own that can
@@ -162,11 +149,4 @@ if(BCHORD_BUILD_NATIVE_TESTS)
     target_include_directories(usb_stream_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bitperfect)
     target_compile_options(usb_stream_test PRIVATE -std=c++17 -Wall -Wextra)
     add_test(NAME usb_stream_test COMMAND usb_stream_test)
-
-    add_executable(karaoke_spectrogram_test
-        ${BITCHORD_NATIVE_DIR}/karaoke/spectrogram.cpp
-        ${BITCHORD_NATIVE_DIR}/karaoke/test_spectrogram.cpp)
-    target_include_directories(karaoke_spectrogram_test PRIVATE ${BITCHORD_NATIVE_DIR})
-    target_compile_options(karaoke_spectrogram_test PRIVATE -std=c++17 -Wall -Wextra)
-    add_test(NAME karaoke_spectrogram_test COMMAND karaoke_spectrogram_test)
 endif()

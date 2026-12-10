@@ -4,65 +4,85 @@ import com.music.bitchord.playback.audio.AudioBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * The karaoke stage's contract, checked on the numbers rather than on flags.
+ * The karaoke stage's contract, checked on the samples it produces.
  *
- * The window here is deliberately tiny (4096 frames, 512 of overlap) so the
- * tests are about the pipeline rather than about four seconds of audio; the
- * arithmetic is the same at any size.
+ * The stage is a filter, so the things that matter are: the frames it is handed
+ * come back (never fewer, never more), a centred tone in the vocal's range is
+ * what disappears, everything else is left where it was, and switching it on or
+ * off is a fade rather than a click.
  */
 class KaraokeProcessorTest {
 
-    private val direct = Executor { it.run() }
-
-    private class FakeSeparator(
-        override val windowFrames: Int,
-        override val overlapFrames: Int,
-        private val answer: (FloatArray) -> FloatArray?,
-    ) : KaraokeSeparator {
-        var calls = 0
-        override fun separate(interleaved: FloatArray, frames: Int): FloatArray? {
-            calls++
-            return answer(interleaved)
+    private fun processor(gain: Float = 0f, channels: Int = 2): KaraokeProcessor =
+        KaraokeProcessor().apply {
+            configure(SAMPLE_RATE, channels)
+            vocalGain = gain
+            enabled = true
         }
 
-        override fun close() {}
-    }
-
-    private fun processor(
-        separator: KaraokeSeparator? = null,
-        gain: Float = 1f,
-    ): KaraokeProcessor = KaraokeProcessor(executor = direct).apply {
-        configure(SAMPLE_RATE, 2)
-        attach(separator)
-        vocalGain = gain
-        enabled = true
-    }
-
+    /** One generator for both channels, called once per frame. */
     private fun block(frames: Int, value: (Int) -> Float): AudioBlock {
         val block = AudioBlock(channelCount = 2, capacityFrames = frames)
         for (frame in 0 until frames) {
-            block.samples[frame * 2] = value(frame)
-            block.samples[frame * 2 + 1] = value(frame)
+            val sample = value(frame)
+            block.samples[frame * 2] = sample
+            block.samples[frame * 2 + 1] = sample
         }
         block.setFrameCount(frames)
         return block
     }
 
-    /** Runs one block through and returns the frames it emitted. */
-    private fun KaraokeProcessor.feed(input: AudioBlock): FloatArray {
-        process(input)
-        return input.samples.copyOf(input.frameCount * 2)
+    private fun block(frames: Int, left: (Int) -> Float, right: (Int) -> Float): AudioBlock {
+        val block = AudioBlock(channelCount = 2, capacityFrames = frames)
+        for (frame in 0 until frames) {
+            block.samples[frame * 2] = left(frame)
+            block.samples[frame * 2 + 1] = right(frame)
+        }
+        block.setFrameCount(frames)
+        return block
+    }
+
+    /**
+     * Runs [seconds] of a tone through in sink-sized blocks and returns the
+     * second half of what came out, by which point the stage has settled.
+     */
+    private fun KaraokeProcessor.runTone(
+        hz: Double,
+        seconds: Double,
+        amplitude: Float = 0.5f,
+    ): FloatArray {
+        val total = (SAMPLE_RATE * seconds).toInt()
+        val collected = ArrayList<Float>(total)
+        var phase = 0
+        while (phase < total) {
+            val frames = minOf(4096, total - phase)
+            val block = block(frames) {
+                (amplitude * sin(2.0 * PI * hz * (phase + it) / SAMPLE_RATE)).toFloat()
+            }
+            process(block)
+            for (frame in 0 until frames) collected.add(block.samples[frame * 2])
+            phase += frames
+        }
+        val from = collected.size / 2
+        return FloatArray(collected.size - from) { collected[from + it] }
+    }
+
+    private fun rms(values: FloatArray): Double {
+        if (values.isEmpty()) return 0.0
+        var sum = 0.0
+        for (value in values) sum += value.toDouble() * value
+        return sqrt(sum / values.size)
     }
 
     @Test
-    fun `bypass leaves the block untouched`() {
-        val processor = KaraokeProcessor(executor = direct).apply { configure(SAMPLE_RATE, 2) }
+    fun `off leaves the block untouched`() {
+        val processor = KaraokeProcessor().apply { configure(SAMPLE_RATE, 2) }
         val input = block(512) { 0.25f }
         processor.process(input)
         assertEquals(512, input.frameCount)
@@ -71,187 +91,124 @@ class KaraokeProcessorTest {
     }
 
     @Test
-    fun `an enabled stage with no model still passes through`() {
-        val processor = KaraokeProcessor(executor = direct).apply {
-            configure(SAMPLE_RATE, 2)
+    fun `a mono stream is left alone even when on`() {
+        val processor = KaraokeProcessor().apply {
+            configure(SAMPLE_RATE, 1)
             enabled = true
+            vocalGain = 0f
         }
         val input = block(512) { -0.5f }
         processor.process(input)
-        assertEquals(512, input.frameCount)
         assertEquals(-0.5f, input.samples[7], 0f)
     }
 
     @Test
-    fun `nothing is emitted until a full window has arrived`() {
-        val separator = FakeSeparator(4096, 512) { it.copyOf() }
-        val processor = processor(separator)
-        var emitted = 0
-        repeat(3) { emitted += processor.feed(block(1024) { 0.1f }).size / 2 }
-        assertEquals("three quarters of a window must emit nothing", 0, emitted)
-        // The window is separated on the fourth block, and the sink takes at
-        // most one block's worth of output per call; the rest stays queued.
-        emitted += processor.feed(block(1024) { 0.1f }).size / 2
-        assertEquals(1024, emitted)
-        assertEquals(1, separator.calls)
-    }
-
-    @Test
-    fun `gain one returns the mix unchanged`() {
-        val separator = FakeSeparator(4096, 512) { it.copyOf() }
-        val processor = processor(separator, gain = 1f)
-        val output = ArrayList<Float>()
-        repeat(8) { output += processor.feed(block(1024) { 0.4f }).toList() }
-        assertTrue(output.isNotEmpty())
-        output.forEach { assertEquals(0.4f, it, 1e-6f) }
-    }
-
-    @Test
-    fun `gain zero returns the separated instrumental`() {
-        val separator = FakeSeparator(4096, 512) { FloatArray(it.size) }
-        val processor = processor(separator, gain = 0f)
-        val output = ArrayList<Float>()
-        repeat(8) { output += processor.feed(block(1024) { 0.4f }).toList() }
-        assertTrue(output.isNotEmpty())
-        output.forEach { assertEquals(0f, it, 1e-6f) }
-    }
-
-    @Test
-    fun `partial gain mixes the vocal back at that level`() {
-        val separator = FakeSeparator(4096, 512) { FloatArray(it.size) }
-        val processor = processor(separator, gain = 0.25f)
-        val output = ArrayList<Float>()
-        repeat(8) { output += processor.feed(block(1024) { 0.8f }).toList() }
-        assertTrue(output.isNotEmpty())
-        // instrumental 0 + (0.8 - 0) * 0.25
-        output.forEach { assertEquals(0.2f, it, 1e-6f) }
-    }
-
-    @Test
-    fun `windows are blended so a constant estimate stays constant`() {
-        val separator = FakeSeparator(4096, 512) { FloatArray(it.size) { 0.3f } }
-        val processor = processor(separator, gain = 0f)
-        val output = ArrayList<Float>()
-        repeat(24) { output += processor.feed(block(1024) { 1f }).toList() }
-        assertTrue("expected several windows of output", output.size > 4096 * 2)
-        output.forEach { assertEquals(0.3f, it, 1e-5f) }
-    }
-
-    @Test
-    fun `a separator that fails leaves the window audible`() {
-        val separator = FakeSeparator(4096, 512) { null }
-        val processor = processor(separator, gain = 0f)
-        val output = ArrayList<Float>()
-        repeat(8) { output += processor.feed(block(1024) { 0.6f }).toList() }
-        assertTrue(output.isNotEmpty())
-        output.forEach { assertEquals(0.6f, it, 1e-6f) }
-    }
-
-    @Test
-    fun `flush discards everything buffered`() {
-        val separator = FakeSeparator(4096, 512) { it.copyOf() }
-        val processor = processor(separator)
-        repeat(4) { processor.feed(block(1024) { 0.1f }) }
-        processor.flush()
-        assertEquals(0, processor.feed(block(1024) { 0.1f }).size)
-    }
-
-    @Test
-    fun `finish emits the held overlap`() {
-        val separator = FakeSeparator(4096, 512) { FloatArray(it.size) { 0.2f } }
-        val processor = processor(separator, gain = 0f)
-        var emitted = 0
-        repeat(4) { emitted += processor.feed(block(1024) { 1f }).size / 2 }
-        assertEquals(1024, emitted)
-        // Everything still queued comes out, then the held overlap behind it.
-        val tail = FloatArray(4096 * 2)
-        val drained = processor.drainTail(tail, 4096)
-        assertEquals(2560 + 512, drained)
-        assertEquals(0.2f, tail[0], 1e-5f)
-        assertEquals(0.2f, tail[drained * 2 - 1], 1e-5f)
-    }
-
-    @Test
-    fun `latency is the overlap only while active`() {
-        val separator = FakeSeparator(4096, 512) { it.copyOf() }
-        val processor = processor(separator)
-        assertEquals(512, processor.latencyFrames)
-        processor.enabled = false
-        assertEquals(0, processor.latencyFrames)
-    }
-
-    @Test
-    fun `a stalled separator stops the ring from taking more input`() {
-        // A worker that never runs stands in for inference that has fallen
-        // behind real time: the input ring fills up and the stage must say so
-        // rather than drop frames from its head.
-        val queued = ArrayDeque<Runnable>()
-        val stalled = KaraokeProcessor(executor = Executor { queued.addLast(it) }).apply {
-            configure(SAMPLE_RATE, 2)
-            attach(FakeSeparator(4096, 512) { it.copyOf() })
-            enabled = true
+    fun `the frame count never changes`() {
+        val processor = processor()
+        for (frames in intArrayOf(1, 17, 256, 1024, 4096)) {
+            val input = block(frames) { 0.1f }
+            processor.process(input)
+            assertEquals("a filter must not change how much audio there is", frames, input.frameCount)
         }
-        var accepted = 0
-        while (stalled.hasRoom(1024) && accepted < 100) {
-            // A fresh block each round: the stage reports what it emitted by
-            // rewriting the block's frame count.
-            stalled.process(block(1024) { 0.1f })
-            accepted++
-        }
-
-        assertTrue("the ring never filled", accepted < 100)
-        assertTrue("the ring still claims room", !stalled.hasRoom(1024))
-        assertEquals("one window was handed to the worker", 1, queued.size)
     }
 
     @Test
-    fun `a window that never answers holds the renderer rather than the track`() {
-        // Inference that does not come back: the sink is told to wait, and
-        // nothing is emitted, so the delegate's clock cannot move on without
-        // the audio it is waiting for. Handing the block back instead would
-        // stamp every later block past the audio it belongs to.
-        val gate = CountDownLatch(1)
-        val worker = Executors.newSingleThreadExecutor()
-        val processor = KaraokeProcessor(executor = worker).apply {
-            configure(SAMPLE_RATE, 2)
-            attach(
-                FakeSeparator(400, 100) {
-                    gate.await(5, TimeUnit.SECONDS)
-                    null
-                },
-            )
-            enabled = true
-        }
-        try {
-            processor.process(block(400) { 0.5f })
-            repeat(10) {
-                val after = block(128) { 0.25f }
-                processor.process(after)
-                assertEquals("nothing may go out while the window is in flight", 0, after.frameCount)
+    fun `a centred tone in the vocal band is cancelled`() {
+        val processor = processor(gain = 0f)
+        val tail = processor.runTone(hz = 1_000.0, seconds = 1.0)
+        val ratio = rms(tail) / (0.5 / sqrt(2.0))
+        assertTrue("the vocal band should be gone, left $ratio of it", ratio < 0.05)
+    }
+
+    @Test
+    fun `a centred bass tone survives`() {
+        val processor = processor(gain = 0f)
+        val tail = processor.runTone(hz = 60.0, seconds = 1.0)
+        val ratio = rms(tail) / (0.5 / sqrt(2.0))
+        assertTrue("the bass must stay, only $ratio of it left", ratio > 0.8)
+    }
+
+    @Test
+    fun `side content passes through untouched`() {
+        // Left and right are opposites, so there is nothing in the middle to
+        // take out. The stage's own delay still applies, so the comparison is
+        // against the input that many frames earlier.
+        val processor = processor(gain = 0f)
+        val tone: (Int) -> Float = { (0.4 * sin(2.0 * PI * 1_000.0 * it / SAMPLE_RATE)).toFloat() }
+        val frames = 4096
+        // Past the crossfade from dry to filtered.
+        repeat(12) { processor.process(block(4096, tone, { -tone(it) })) }
+        val input = block(frames, tone, { -tone(it) })
+        val original = input.samples.copyOf()
+        processor.process(input)
+        val delay = processor.latencyFrames
+        for (frame in delay until frames) {
+            for (channel in 0 until 2) {
+                val index = frame * 2 + channel
+                assertEquals(
+                    "side channel changed at $index",
+                    original[(frame - delay) * 2 + channel],
+                    input.samples[index],
+                    1e-6f,
+                )
             }
-            assertTrue("the stage stays attached", processor.isActive)
-        } finally {
-            gate.countDown()
-            worker.shutdownNow()
         }
     }
 
     @Test
-    fun `the ring stops taking input once it is full and never drops a frame`() {
-        val queued = ArrayDeque<Runnable>()
-        val waiting = KaraokeProcessor(executor = Executor { queued.addLast(it) }).apply {
-            configure(SAMPLE_RATE, 2)
-            attach(FakeSeparator(4096, 512) { it.copyOf() })
-            enabled = true
+    fun `gain one leaves the mix alone`() {
+        val processor = processor(gain = 1f)
+        val frames = 4096
+        val input = block(frames) { (0.4 * sin(2.0 * PI * 1_000.0 * it / SAMPLE_RATE)).toFloat() }
+        val original = input.samples.copyOf()
+        processor.process(input)
+        // Nothing is being taken out, so there is nothing to line up: the mix
+        // comes back as it went in, with no delay at all.
+        for (frame in 0 until frames) {
+            assertEquals(original[frame * 2], input.samples[frame * 2], 1e-6f)
         }
-        var accepted = 0
-        while (waiting.hasRoom(1024) && accepted < 100) {
-            waiting.process(block(1024) { 0.1f })
-            accepted++
+    }
+
+    @Test
+    fun `switching on fades rather than steps`() {
+        val processor = KaraokeProcessor().apply { configure(SAMPLE_RATE, 2) }
+        processor.vocalGain = 0f
+        var phase = 0
+        val tone: () -> Float = {
+            val value = (0.5 * sin(2.0 * PI * 1_000.0 * phase / SAMPLE_RATE)).toFloat()
+            phase++
+            value
         }
-        assertTrue("the ring never filled", accepted < 100)
-        assertTrue("a full ring refuses more", !waiting.hasRoom(1024))
-        assertEquals("one window was handed to the worker", 1, queued.size)
+        // A continuous tone, played with karaoke off and then switched on.
+        val before = block(2048) { tone() }
+        processor.process(before)
+        processor.enabled = true
+        val after = block(2048) { tone() }
+        processor.process(after)
+
+        var biggest = 0f
+        var previous = before.samples[(2048 - 1) * 2]
+        for (frame in 0 until 2048) {
+            val now = after.samples[frame * 2]
+            biggest = maxOf(biggest, abs(now - previous))
+            previous = now
+        }
+        // The tone's own steepest step is 2*pi*f/sr * amplitude; a click is
+        // far larger than that.
+        val ownStep = (2.0 * PI * 1_000.0 / SAMPLE_RATE * 0.5).toFloat()
+        assertTrue("a switch must not click, biggest step $biggest", biggest < ownStep * 1.5f)
+    }
+
+    @Test
+    fun `flush clears the filter's memory`() {
+        val processor = processor(gain = 0f)
+        processor.runTone(hz = 1_000.0, seconds = 0.2)
+        processor.flush()
+        val silence = block(256) { 0f }
+        processor.process(silence)
+        for (index in 0 until 512) {
+            assertEquals("the old position must not ring on", 0f, silence.samples[index], 1e-7f)
+        }
     }
 
     private companion object {

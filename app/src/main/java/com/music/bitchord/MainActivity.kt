@@ -206,7 +206,6 @@ import com.music.bitchord.ui.screens.SpotifyLibraryScreen
 import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
 import com.music.bitchord.playback.AudioCache
 import com.music.bitchord.playback.LinkRequest
-import com.music.bitchord.playback.karaoke.KaraokeModels
 import com.music.bitchord.playback.MusicLink
 import com.music.bitchord.playback.OriginalVersion
 import com.music.bitchord.playback.PlayerDeepLink
@@ -2648,13 +2647,12 @@ private fun BitChordApp(
                         it.memberId == playback.startedBy
                     }?.displayName?.takeIf(String::isNotBlank)
             }
-        val karaokeModelState by KaraokeModels.state.collectAsStateWithLifecycle()
         val karaokeEnabled by AppSettings.karaokeEnabled.collectAsStateWithLifecycle()
         val karaokeVocalGain by AppSettings.karaokeVocalGain.collectAsStateWithLifecycle()
         NowPlayingScreen(
             song = displayedSong,
             playedBy = playedBy,
-            karaokeAvailable = karaokeModelState is KaraokeModels.State.Ready,
+            karaokeAvailable = true,
             karaokeEnabled = karaokeEnabled,
             karaokeVocalGain = karaokeVocalGain,
             onToggleKaraoke = { AppSettings.setKaraokeEnabled(!karaokeEnabled) },
