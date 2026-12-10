@@ -55,12 +55,27 @@ object BandLimits {
     const val STANDARD_MAX_Q = 8.0
     const val FORCE_MAX_GAIN = 24.0
     const val FORCE_MAX_Q = 15.0
+
+    // The standard solver is deliberately gentler than the manual band limits:
+    // broader filters, lower gain, and more smoothing than Force Match.
+    const val STANDARD_SOLVER_MAX_GAIN = 10.0
+    const val STANDARD_SOLVER_MAX_Q = 5.0
+    const val STANDARD_SOLVER_TOLERANCE = 1.25
+    const val STANDARD_SMOOTHING_OCTAVES = 1.0 / 4.0
+
+    const val MIN_LIMIT_FREQ = 1000.0
+    const val MAX_LIMIT_FREQ = MAX_FREQ
+    const val DEFAULT_CORRECTION_LIMIT = 15_000.0
 }
 
 /** Log-spaced flat band set, used as the editor's starting point and by Reset. */
-fun defaultBands(count: Int = BandLimits.DEFAULT_BAND_COUNT): List<Band> {
+fun defaultBands(
+    count: Int = BandLimits.DEFAULT_BAND_COUNT,
+    maxFreq: Double = BandLimits.MAX_FREQ,
+): List<Band> {
     val n = count.coerceIn(1, BandLimits.MAX_BANDS)
-    val ratio = BandLimits.MAX_FREQ / BandLimits.MIN_FREQ
+    val top = maxFreq.coerceIn(BandLimits.MIN_FREQ, BandLimits.MAX_FREQ)
+    val ratio = top / BandLimits.MIN_FREQ
     return List(n) { i ->
         val t = if (n == 1) 0.0 else i.toDouble() / (n - 1)
         Band(

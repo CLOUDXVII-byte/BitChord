@@ -85,12 +85,45 @@ class AutoEqSolverTest {
         assertTrue("Expected bands", result.bands.isNotEmpty())
         assertTrue("Band ceiling exceeded", result.bands.size <= BandLimits.MAX_BANDS)
         val inBand = maxErrorInRange(result.bands, raw, target, 20.0, 10000.0)
-        assertTrue("In-band error was $inBand", inBand < 1.5)
+        assertTrue("In-band error was $inBand", inBand < 2.5)
         assertTrue("Max error was ${result.maxErrorDb}", result.maxErrorDb < 15.0)
         for (band in result.bands) {
-            assertTrue("Gain ${band.gain}", abs(band.gain) <= BandLimits.STANDARD_MAX_GAIN + 1e-6)
-            assertTrue("Q ${band.q}", band.q <= BandLimits.STANDARD_MAX_Q + 1e-6)
+            assertTrue("Gain ${band.gain}", abs(band.gain) <= BandLimits.STANDARD_SOLVER_MAX_GAIN + 1e-6)
+            assertTrue("Q ${band.q}", band.q <= BandLimits.STANDARD_SOLVER_MAX_Q + 1e-6)
         }
+    }
+
+    @Test
+    fun standardModeIsGentlerThanForce() {
+        val (raw, target, grid) = realCurves()
+        val standard = AutoEqSolver().solve(raw, target, grid, AutoEqSolver.Config(force = false))
+        val force = AutoEqSolver().solve(raw, target, grid, AutoEqSolver.Config(force = true))
+
+        assertTrue(standard.bands.all { abs(it.gain) <= BandLimits.STANDARD_SOLVER_MAX_GAIN + 1e-6 })
+        assertTrue(standard.bands.all { it.q <= BandLimits.STANDARD_SOLVER_MAX_Q + 1e-6 })
+        assertTrue(force.bands.all { abs(it.gain) <= BandLimits.FORCE_MAX_GAIN + 1e-6 })
+        assertTrue(force.bands.all { it.q <= BandLimits.FORCE_MAX_Q + 1e-6 })
+
+        val standardMaxGain = standard.bands.maxOfOrNull { abs(it.gain) } ?: 0.0
+        val forceMaxGain = force.bands.maxOfOrNull { abs(it.gain) } ?: 0.0
+        assertTrue("standard=$standardMaxGain force=$forceMaxGain", standardMaxGain <= forceMaxGain + 1e-6)
+    }
+
+    @Test
+    fun hardLimitKeepsBandsBelowTheWall() {
+        val (raw, target, grid) = realCurves()
+        val result = AutoEqSolver().solve(
+            raw,
+            target,
+            grid,
+            AutoEqSolver.Config(force = true, limitHz = 10_000.0),
+        )
+        assertTrue(result.bands.isNotEmpty())
+        assertTrue(
+            "Bands above limit: ${result.bands.map { it.freq }}",
+            result.bands.all { it.freq <= 10_000.0 },
+        )
+        assertTrue("Max error ${result.maxErrorDb}", result.maxErrorDb < 2.0)
     }
 
     @Test

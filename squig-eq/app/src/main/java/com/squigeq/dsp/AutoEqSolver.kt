@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sin
@@ -33,11 +34,13 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
         val force: Boolean,
         val startBands: Int = BandLimits.DEFAULT_BAND_COUNT,
         val maxBands: Int = BandLimits.MAX_BANDS,
-        val toleranceDb: Double = if (force) 0.5 else 1.0,
-        val smoothingOctaves: Double = if (force) 0.0 else 1.0 / 6.0,
-        val maxGainDb: Double = if (force) BandLimits.FORCE_MAX_GAIN else BandLimits.STANDARD_MAX_GAIN,
-        val maxQ: Double = if (force) BandLimits.FORCE_MAX_Q else BandLimits.STANDARD_MAX_Q,
+        val toleranceDb: Double = if (force) 0.5 else BandLimits.STANDARD_SOLVER_TOLERANCE,
+        val smoothingOctaves: Double = if (force) 0.0 else BandLimits.STANDARD_SMOOTHING_OCTAVES,
+        val maxGainDb: Double = if (force) BandLimits.FORCE_MAX_GAIN else BandLimits.STANDARD_SOLVER_MAX_GAIN,
+        val maxQ: Double = if (force) BandLimits.FORCE_MAX_Q else BandLimits.STANDARD_SOLVER_MAX_Q,
         val minQ: Double = 0.3,
+        /** No correction is attempted above this frequency. */
+        val limitHz: Double = BandLimits.MAX_FREQ,
     )
 
     data class Result(
@@ -91,6 +94,13 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
             error.copyOf()
         }
 
+        val limit = config.limitHz.coerceIn(freqs.first(), freqs.last())
+        if (limit < freqs.last()) {
+            for (i in freqs.indices) {
+                if (freqs[i] > limit) design[i] = 0.0
+            }
+        }
+
         val initialMax = maxAbs(design)
         if (initialMax <= config.toleranceDb) {
             return Result(emptyList(), initialMax, rms(design), 0)
@@ -108,7 +118,7 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
             if (bands.size >= start && maxAbs <= config.toleranceDb) break
             if (bands.isNotEmpty() && maxAbs <= config.toleranceDb * 0.5) break
 
-            val candidate = pickCandidate(residual, freqs, bands, config.force) ?: break
+            val candidate = pickCandidate(residual, freqs, bands, config) ?: break
             var band = Band(
                 id = nextId++,
                 type = FilterType.PEAK,
@@ -213,7 +223,7 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
                 grid.add(old, total, -1.0)
                 val residual = DoubleArray(freqs.size) { target[it] - total[it] }
                 val others = bands.filterIndexed { index, _ -> index != i }
-                val candidate = pickCandidate(residual, freqs, others, config.force)
+                val candidate = pickCandidate(residual, freqs, others, config)
                 if (candidate == null) {
                     bands[i] = old
                     grid.add(old, total, 1.0)
@@ -300,7 +310,9 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
                 }
             }
             for (factor in doubleArrayOf(1.0 / freqStep, freqStep)) {
-                val freq = (best.freq * factor).coerceIn(BandLimits.MIN_FREQ, BandLimits.MAX_FREQ)
+                val maxFreq = min(BandLimits.MAX_FREQ, config.limitHz)
+                    .coerceAtLeast(BandLimits.MIN_FREQ)
+                val freq = (best.freq * factor).coerceIn(BandLimits.MIN_FREQ, maxFreq)
                 val candidate = best.copy(freq = freq)
                 val sse = grid.sse(candidate, others, target)
                 if (sse < bestSse) {
@@ -321,16 +333,18 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
         residual: DoubleArray,
         freqs: DoubleArray,
         bands: List<Band>,
-        force: Boolean,
+        config: Config,
     ): Candidate? {
         val n = residual.size
         if (n < 3) return null
+        val last = freqs.indexOfLast { it <= config.limitHz }
+        if (last < 2) return null
         val peaks = ArrayList<Int>(n)
-        for (i in 0 until n) {
+        for (i in 0..last) {
             val magnitude = abs(residual[i])
             if (magnitude < 0.02) continue
             val left = if (i == 0) -1.0 else abs(residual[i - 1])
-            val right = if (i == n - 1) -1.0 else abs(residual[i + 1])
+            val right = if (i >= last) -1.0 else abs(residual[i + 1])
             if (magnitude >= left && magnitude >= right) peaks.add(i)
         }
         if (peaks.isEmpty()) return null
@@ -338,14 +352,14 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
 
         val chosen = peaks.firstOrNull { index ->
             bands.none { sameRegion(freqs[index], it.freq) }
-        } ?: if (force) peaks.first() else return null
+        } ?: if (config.force) peaks.first() else return null
 
         val peak = abs(residual[chosen])
         val sign = if (residual[chosen] >= 0.0) 1.0 else -1.0
         var low = chosen
         while (low > 0 && sign * residual[low - 1] > peak * 0.5) low--
         var high = chosen
-        while (high < n - 1 && sign * residual[high + 1] > peak * 0.5) high++
+        while (high < last && sign * residual[high + 1] > peak * 0.5) high++
 
         val fLow = freqs[low]
         val fHigh = freqs[high]

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.squigeq.model.BandLimits
 import com.squigeq.ui.components.MetricPill
 import com.squigeq.ui.theme.Palette
 import com.squigeq.ui.theme.mono
@@ -52,6 +53,7 @@ fun ExportSheet(
     preamp: Double,
     bandCount: Int,
     forceMode: Boolean,
+    limitHz: Double,
     powerampContent: String,
     apoContent: String,
     jsonFileName: String,
@@ -90,6 +92,13 @@ fun ExportSheet(
                 Text(
                     "Force-matched presets can ask for large boosts. Verify headroom before applying.",
                     style = mono(8.sp, FontWeight.Normal, Palette.Crimson),
+                )
+            }
+            if (limitHz < BandLimits.MAX_FREQ) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Correction limit ${formatFrequency(limitHz)} · bands above it are excluded.",
+                    style = mono(8.sp, FontWeight.Normal, Palette.Cyan),
                 )
             }
             Spacer(Modifier.height(12.dp))

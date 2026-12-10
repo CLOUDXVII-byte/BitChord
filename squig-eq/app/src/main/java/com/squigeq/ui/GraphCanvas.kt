@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.squigeq.dsp.FreqGrid
 import com.squigeq.model.Band
+import com.squigeq.model.BandLimits
 import com.squigeq.ui.theme.MonoFamily
 import com.squigeq.ui.theme.Palette
 import java.util.Locale
@@ -76,6 +77,7 @@ fun FrGraph(
     selectedBandId: Long?,
     onSelectBand: (Long?) -> Unit,
     onBandChange: (Long, Double, Double) -> Unit,
+    limitHz: Double = BandLimits.MAX_FREQ,
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -306,6 +308,42 @@ fun FrGraph(
             )
         }
 
+        // ---- correction limit ----
+        if (limitHz < BandLimits.MAX_FREQ) {
+            val limitLog = log10(limitHz)
+            if (limitLog >= viewStart && limitLog <= viewEnd) {
+                val limitX = xFor(limitLog, width)
+                val regionWidth = (plotRight - limitX).coerceAtLeast(0f)
+                if (regionWidth > 0f) {
+                    drawRect(
+                        color = Palette.Crimson.copy(alpha = 0.045f),
+                        topLeft = Offset(limitX, plotTop),
+                        size = Size(regionWidth, plotHeight),
+                    )
+                }
+                drawLine(
+                    color = Palette.Crimson.copy(alpha = 0.55f),
+                    start = Offset(limitX, plotTop),
+                    end = Offset(limitX, plotBottom),
+                    strokeWidth = 1.2f,
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(4.dp.toPx(), 4.dp.toPx()),
+                        0f,
+                    ),
+                )
+                if (regionWidth > 52.dp.toPx()) {
+                    val layout = textMeasurer.measure(
+                        AnnotatedString("NO CORRECTION"),
+                        TextStyle(fontFamily = MonoFamily, fontSize = 7.sp, color = Palette.Crimson),
+                    )
+                    drawText(
+                        textLayoutResult = layout,
+                        topLeft = Offset(limitX + 5.dp.toPx(), plotTop + 3.dp.toPx()),
+                    )
+                }
+            }
+        }
+
         // ---- curves ----
         val offset = if (splView) referenceSpl else 0.0
         val eqCurve = if (raw != null && eq.size == raw.size) {
@@ -410,20 +448,26 @@ fun FrGraph(
             val x = xFor(logF, width)
             val y = nodeY(band, height)
             val selected = band.id == selectedBandId
+            val clamped = band.freq > limitHz
+            val nodeColor = when {
+                clamped -> Palette.TextFaint
+                selected -> Palette.Cyan
+                else -> Palette.Amber
+            }
             drawLine(
-                color = (if (selected) Palette.Cyan else Palette.Amber).copy(alpha = 0.22f),
+                color = nodeColor.copy(alpha = if (clamped) 0.12f else 0.22f),
                 start = Offset(x, y),
                 end = Offset(x, plotBottom),
                 strokeWidth = 1f,
             )
             if (selected) {
                 drawCircle(
-                    color = Palette.Cyan.copy(alpha = 0.30f),
+                    color = nodeColor.copy(alpha = if (clamped) 0.15f else 0.30f),
                     radius = 12.dp.toPx(),
                     center = Offset(x, y),
                 )
                 drawCircle(
-                    color = Palette.Cyan,
+                    color = nodeColor,
                     radius = 9.5.dp.toPx(),
                     center = Offset(x, y),
                     style = Stroke(width = 1.2.dp.toPx()),
@@ -435,7 +479,7 @@ fun FrGraph(
                 center = Offset(x, y),
             )
             drawCircle(
-                color = if (selected) Palette.Cyan else Palette.Amber,
+                color = nodeColor.copy(alpha = if (clamped) 0.45f else 1f),
                 radius = nodeRadius,
                 center = Offset(x, y),
             )
@@ -453,6 +497,7 @@ fun FrGraph(
                     append(bands.indexOf(selectedBand) + 1)
                     append(" · ")
                     append(selectedBand.type.shortLabel)
+                    if (selectedBand.freq > limitHz) append(" · CLAMPED")
                     append('\n')
                     append(formatFrequency(selectedBand.freq))
                     append("   ")

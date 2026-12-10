@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.squigeq.model.Band
+import com.squigeq.model.BandLimits
 import com.squigeq.ui.components.LegendItem
 import com.squigeq.ui.components.LogoMark
 import com.squigeq.ui.components.MetricPill
@@ -86,6 +87,7 @@ fun StudioRoute(vm: StudioViewModel = viewModel()) {
     var showTarget by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showCustomSource by remember { mutableStateOf(false) }
+    var showLimit by remember { mutableStateOf(false) }
     var editingBand by remember { mutableStateOf<Band?>(null) }
     var pendingSave by remember { mutableStateOf<ExportPayload?>(null) }
 
@@ -141,7 +143,7 @@ fun StudioRoute(vm: StudioViewModel = viewModel()) {
                     .padding(horizontal = 12.dp),
             )
             ActionStrip(state = state, vm = vm, solveProgress = solveProgress)
-            StatusLine(state)
+            StatusLine(state, onLimit = { showLimit = true })
             BandList(
                 state = state,
                 vm = vm,
@@ -201,12 +203,24 @@ fun StudioRoute(vm: StudioViewModel = viewModel()) {
         )
     }
 
+    if (showLimit) {
+        CorrectionLimitDialog(
+            current = state.correctionLimitHz,
+            onDismiss = { showLimit = false },
+            onApply = { hz ->
+                showLimit = false
+                vm.setCorrectionLimit(hz)
+            },
+        )
+    }
+
     if (showExport) {
         ExportSheet(
             presetName = vm.presetName(),
             preamp = state.preamp,
-            bandCount = state.bands.size,
+            bandCount = state.bands.count { it.freq <= state.correctionLimitHz },
             forceMode = state.forceMode,
+            limitHz = state.correctionLimitHz,
             powerampContent = vm.powerampExport(),
             apoContent = vm.apoExport(),
             jsonFileName = vm.exportFileName("json"),
@@ -311,6 +325,7 @@ private fun GraphCard(state: StudioState, vm: StudioViewModel, modifier: Modifie
                 bands = state.bands,
                 referenceSpl = state.referenceSpl,
                 splView = state.splView,
+                limitHz = state.correctionLimitHz,
                 selectedBandId = state.selectedBandId,
                 onSelectBand = vm::selectBand,
                 onBandChange = { id, freq, gain ->
@@ -336,10 +351,15 @@ private fun GraphCard(state: StudioState, vm: StudioViewModel, modifier: Modifie
                     .padding(end = 10.dp, top = 8.dp),
                 horizontalAlignment = Alignment.End,
             ) {
-                MetricPill("${state.bands.size} / 31 BANDS", Palette.TextSecondary)
+                MetricPill(
+                    "${state.bands.count { it.freq <= state.correctionLimitHz }} / 31 BANDS",
+                    Palette.TextSecondary,
+                )
+                Spacer(Modifier.height(4.dp))
                 if (state.forceMode) {
-                    Spacer(Modifier.height(4.dp))
                     MetricPill("UNCONSTRAINED", Palette.Crimson)
+                } else {
+                    MetricPill("STANDARD", Palette.Cyan)
                 }
             }
 
@@ -406,7 +426,7 @@ private fun ActionStrip(state: StudioState, vm: StudioViewModel, solveProgress: 
         }
         Spacer(Modifier.width(8.dp))
         Button(
-            onClick = { vm.autoEq(state.forceMode) },
+            onClick = { vm.autoEq(false) },
             enabled = !state.solving && state.rawRel != null,
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
@@ -509,7 +529,7 @@ private fun IconAction(
 }
 
 @Composable
-private fun StatusLine(state: StudioState) {
+private fun StatusLine(state: StudioState, onLimit: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -523,7 +543,25 @@ private fun StatusLine(state: StudioState) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        val limitActive = state.correctionLimitHz < BandLimits.MAX_FREQ
+        Text(
+            text = if (limitActive) "≤ ${formatFrequencyShort(state.correctionLimitHz)}" else "LIMIT",
+            style = mono(7.5.sp, FontWeight.SemiBold, if (limitActive) Palette.Cyan else Palette.TextFaint),
+            modifier = Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .background(
+                    if (limitActive) Palette.Cyan.copy(alpha = 0.10f) else Palette.CardElevated,
+                )
+                .border(
+                    1.dp,
+                    if (limitActive) Palette.Cyan.copy(alpha = 0.45f) else Palette.Border,
+                    RoundedCornerShape(5.dp),
+                )
+                .clickable(onClick = onLimit)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
         if (state.solverMaxError > 0.0) {
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = "MAX ±${formatDb(state.solverMaxError, 2)} dB",
                 style = mono(7.5.sp, FontWeight.Medium, Palette.Amber),
@@ -552,6 +590,14 @@ private fun BandList(
                 letterSpacing = 1.4.sp,
             )
             Spacer(Modifier.weight(1f))
+            val clampedCount = state.bands.count { it.freq > state.correctionLimitHz }
+            if (clampedCount > 0) {
+                Text(
+                    "$clampedCount CLAMPED",
+                    style = mono(7.5.sp, FontWeight.Medium, Palette.Crimson),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             Text("${state.bands.size} / 31", style = mono(8.sp, FontWeight.Medium, Palette.TextFaint))
         }
 
@@ -572,6 +618,7 @@ private fun BandList(
                     BandCard(
                         index = index,
                         band = band,
+                        clamped = band.freq > state.correctionLimitHz,
                         selected = band.id == state.selectedBandId,
                         onSelect = { vm.selectBand(band.id) },
                         onChange = { transform -> vm.updateBand(band.id, transform) },

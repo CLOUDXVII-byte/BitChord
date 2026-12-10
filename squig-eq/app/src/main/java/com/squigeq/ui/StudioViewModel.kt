@@ -40,10 +40,11 @@ data class StudioState(
     val rawRel: DoubleArray? = null,
     val targetRel: DoubleArray? = null,
     val referenceSpl: Double = 0.0,
-    val bands: List<Band> = defaultBands(),
+    val bands: List<Band> = defaultBands(maxFreq = BandLimits.DEFAULT_CORRECTION_LIMIT),
     val eqResponse: DoubleArray = DoubleArray(FreqGrid.DISPLAY.size),
     val preamp: Double = 0.0,
     val forceMode: Boolean = false,
+    val correctionLimitHz: Double = BandLimits.DEFAULT_CORRECTION_LIMIT,
     val solving: Boolean = false,
     val loading: Boolean = false,
     val cached: Boolean = false,
@@ -201,6 +202,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (state.solving) return
 
+        val limit = state.correctionLimitHz
         solveJob?.cancel()
         state = state.copy(
             solving = true,
@@ -209,15 +211,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             status = if (force) "Force-matching…" else "Optimising…",
         )
 
-        val startBands = state.bands.size.coerceIn(1, BandLimits.MAX_BANDS)
+        val startBands = state.bands.count { it.freq <= limit }
+            .coerceIn(1, BandLimits.MAX_BANDS)
         val config = AutoEqSolver.Config(
             force = force,
             startBands = startBands,
             maxBands = BandLimits.MAX_BANDS,
-            toleranceDb = if (force) 0.5 else 1.0,
-            smoothingOctaves = if (force) 0.0 else 1.0 / 6.0,
-            maxGainDb = if (force) BandLimits.FORCE_MAX_GAIN else BandLimits.STANDARD_MAX_GAIN,
-            maxQ = if (force) BandLimits.FORCE_MAX_Q else BandLimits.STANDARD_MAX_Q,
+            toleranceDb = if (force) 0.5 else BandLimits.STANDARD_SOLVER_TOLERANCE,
+            smoothingOctaves = if (force) 0.0 else BandLimits.STANDARD_SMOOTHING_OCTAVES,
+            maxGainDb = if (force) BandLimits.FORCE_MAX_GAIN else BandLimits.STANDARD_SOLVER_MAX_GAIN,
+            maxQ = if (force) BandLimits.FORCE_MAX_Q else BandLimits.STANDARD_SOLVER_MAX_Q,
+            limitHz = limit,
         )
 
         solveJob = viewModelScope.launch {
@@ -227,11 +231,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         _solveProgress.value = count
                     }
                 }
+                val limitLabel = if (limit < BandLimits.MAX_FREQ) {
+                    " ≤ ${formatFrequency(limit)}"
+                } else {
+                    ""
+                }
                 state = withBands(result.bands.map { it.copy(id = nextBandId++) }).copy(
                     solving = false,
                     solverMaxError = result.maxErrorDb,
                     solverBandCount = result.bands.size,
-                    status = "${result.bands.size} bands · ${formatDb(result.maxErrorDb, 2)} dB max residual",
+                    status = "${result.bands.size} bands · ${formatDb(result.maxErrorDb, 2)} dB max residual$limitLabel",
                 )
             } catch (cancelled: CancellationException) {
                 state = state.copy(solving = false)
@@ -242,6 +251,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _solveProgress.value = 0
             }
         }
+    }
+
+    fun setCorrectionLimit(hz: Double) {
+        val limit = hz.coerceIn(BandLimits.MIN_LIMIT_FREQ, BandLimits.MAX_FREQ)
+        state = state.copy(correctionLimitHz = limit)
+        val clamped = state.bands.count { it.freq > limit }
+        state = withBands(state.bands).copy(
+            solverMaxError = 0.0,
+            solverBandCount = 0,
+            status = if (limit >= BandLimits.MAX_FREQ) {
+                "Correction limit off"
+            } else {
+                "Correction limit ${formatFrequency(limit)}" +
+                    if (clamped > 0) " · $clamped clamped" else ""
+            },
+        )
     }
 
     fun setForceMode(enabled: Boolean) {
@@ -275,7 +300,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun reset() {
         solveJob?.cancel()
         _solveProgress.value = 0
-        state = withBands(defaultBands()).copy(
+        state = withBands(defaultBands(maxFreq = state.correctionLimitHz)).copy(
             selectedBandId = null,
             forceMode = false,
             solving = false,
@@ -298,15 +323,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return "$model (${state.target})"
     }
 
-    fun powerampExport(): String = PresetExporter.powerampJson(presetName(), state.preamp, state.bands)
+    fun powerampExport(): String =
+        PresetExporter.powerampJson(presetName(), state.preamp, exportBands())
 
-    fun apoExport(): String = PresetExporter.equalizerApo(presetName(), state.preamp, state.bands)
+    fun apoExport(): String =
+        PresetExporter.equalizerApo(presetName(), state.preamp, exportBands())
+
+    private fun exportBands(): List<Band> =
+        state.bands.filter { it.freq <= state.correctionLimitHz }
 
     fun exportFileName(extension: String): String =
         PresetExporter.safeFileName(presetName()) + "." + extension
 
     private fun withBands(bands: List<Band>): StudioState {
-        val response = EqEngine.sumResponse(bands, FreqGrid.DISPLAY)
+        val response = EqEngine.sumResponse(bands, FreqGrid.DISPLAY, state.correctionLimitHz)
         val preamp = -max(0.0, response.maxOrNull() ?: 0.0)
         return state.copy(bands = bands, eqResponse = response, preamp = preamp)
     }

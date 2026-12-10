@@ -67,22 +67,23 @@ high-shelf sections, using AutoEQ's Q convention for shelves
 `z = e^{jw}` on a 512-point logarithmic grid from 20 Hz to 20 kHz at
 `Fs = 48 kHz`.
 
-`EqEngine` sums the dB response of every enabled band. The preamp is
-`-max(0, max(response))`, so the loudest boost lands at 0 dBFS.
+`EqEngine` sums the dB response of every enabled band whose centre frequency is
+at or below the correction limit. The preamp is `-max(0, max(response))`, so the
+loudest boost lands at 0 dBFS.
 
 ## AutoEQ solver
 
 `dsp/AutoEqSolver.kt` is a greedy placement plus coordinate-descent refinement:
 
 1. Build the correction curve (target minus measurement). Standard mode
-   smooths it at 1/6 octave first; Force mode uses it raw.
+   smooths it at 1/4 octave first; Force mode uses it raw.
 2. Place one peaking band on the strongest residual peak, estimate Q from the
    peak's half-gain width, then optimise that band's frequency, gain and Q
    against the sum of the others.
 3. Refine every band globally, re-seed each band on the residual left by the
    rest, and finally try converting the lowest and highest bands to shelves.
 4. Grow from the current band count (20 by default) toward 31 only while the
-   residual exceeds the tolerance: 1.0 dB in Standard mode, 0.5 dB in Force
+   residual exceeds the tolerance: 1.25 dB in Standard mode, 0.5 dB in Force
    mode. Bands with no meaningful gain are dropped, so an already-flat result
    stays lean.
 
@@ -90,8 +91,17 @@ Limits:
 
 | Mode | Gain | Q | Smoothing | Tolerance |
 | --- | --- | --- | --- | --- |
-| Standard | ±12 dB | ≤ 8 | 1/6 octave | 1.0 dB |
+| Standard | ±10 dB | ≤ 5 | 1/4 octave | 1.25 dB |
 | Force | ±24 dB | ≤ 15 | none | 0.5 dB |
+
+### Correction limit
+
+Both modes stop at a hard correction wall: 15 kHz by default, adjustable from
+1 kHz to 20 kHz from the `LIMIT` chip in the status line. The solver zeroes the
+error above the wall, only places bands below it, and `EqEngine` ignores any
+manual band whose centre is above it. The graph shades the uncorrected region
+and marks those bands `CLAMPED`; exports omit them. Set the limit to 20 kHz to
+restore full-range correction.
 
 The solver runs on `Dispatchers.Default`; the UI shows the band count as it
 grows and never blocks the graph.
@@ -107,7 +117,9 @@ grows and never blocks the graph.
 * Band cards expose type (`PK`, `LSQ`, `HSQ`), frequency, gain and Q with
   fine-step buttons, compact sliders, and tap-to-edit numeric dialogs.
 * The top bar selects database, model and target; the action strip has the
-  auto-preamp readout, AutoEQ, Force Match, Add band and Reset.
+  auto-preamp readout, AutoEQ (Standard), the Force Match toggle, Add band and
+  Reset. The status-line `LIMIT` chip opens the correction-wall dialog, and the
+  graph marks the wall with a dashed line and shaded region.
 
 ## Export
 

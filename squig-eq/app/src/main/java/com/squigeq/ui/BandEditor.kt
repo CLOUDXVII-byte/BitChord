@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -51,16 +52,22 @@ import kotlin.math.ln
 fun BandCard(
     index: Int,
     band: Band,
+    clamped: Boolean,
     selected: Boolean,
     onSelect: () -> Unit,
     onChange: ((Band) -> Band) -> Unit,
     onRemove: () -> Unit,
     onEdit: () -> Unit,
 ) {
-    val accent = if (selected) Palette.Cyan else Palette.Amber
+    val accent = when {
+        clamped -> Palette.TextFaint
+        selected -> Palette.Cyan
+        else -> Palette.Amber
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (clamped) 0.55f else 1f)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) Palette.CardElevated else Palette.Card)
             .border(
@@ -79,6 +86,17 @@ fun BandCard(
             )
             Spacer(Modifier.width(8.dp))
             TypeSelector(band.type) { type -> onChange { it.copy(type = type) } }
+            if (clamped) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "CLAMPED",
+                    style = mono(7.sp, FontWeight.SemiBold, Palette.Crimson),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Palette.Crimson.copy(alpha = 0.12f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
             Spacer(Modifier.weight(1f))
             Icon(
                 imageVector = Icons.Rounded.DeleteOutline,
