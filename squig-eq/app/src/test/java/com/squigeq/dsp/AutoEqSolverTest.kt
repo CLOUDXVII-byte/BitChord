@@ -125,6 +125,20 @@ class AutoEqSolverTest {
     }
 
     @Test
+    fun solvesThe512PointDisplayGrid() {
+        val (rawOpt, targetOpt, _) = realCurves()
+        val rawDisplay = CurveMath.resample(rawOpt, FreqGrid.OPT.freqs, FreqGrid.DISPLAY.freqs)
+        val targetDisplay = CurveMath.resample(targetOpt, FreqGrid.OPT.freqs, FreqGrid.DISPLAY.freqs)
+        val result = AutoEqSolver().solveDisplay(
+            rawDisplay,
+            targetDisplay,
+            AutoEqSolver.Config(force = true),
+        )
+        assertTrue(result.bands.isNotEmpty())
+        assertTrue("Max error was ${result.maxErrorDb}", result.maxErrorDb < 2.5)
+    }
+
+    @Test
     fun solverIsDeterministic() {
         val (raw, target, grid) = realCurves()
         val config = AutoEqSolver.Config(force = true)

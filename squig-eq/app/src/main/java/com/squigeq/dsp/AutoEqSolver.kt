@@ -47,6 +47,29 @@ class AutoEqSolver(private val sampleRate: Double = BandLimits.SAMPLE_RATE) {
         val placedBands: Int,
     )
 
+    /**
+     * Entry point for the 512-point curves used by the graph. The solver runs
+     * on the coarser [FreqGrid.OPT] grid, so both curves are resampled first.
+     */
+    fun solveDisplay(
+        raw: DoubleArray,
+        target: DoubleArray,
+        config: Config,
+        onProgress: (Int) -> Unit = {},
+    ): Result {
+        require(raw.size == FreqGrid.DISPLAY.size && target.size == FreqGrid.DISPLAY.size) {
+            "display curves must match the graph grid"
+        }
+        val freqs = FreqGrid.OPT.freqs
+        return solve(
+            CurveMath.resample(raw, FreqGrid.DISPLAY.freqs, freqs),
+            CurveMath.resample(target, FreqGrid.DISPLAY.freqs, freqs),
+            freqs,
+            config,
+            onProgress,
+        )
+    }
+
     fun solve(
         raw: DoubleArray,
         target: DoubleArray,

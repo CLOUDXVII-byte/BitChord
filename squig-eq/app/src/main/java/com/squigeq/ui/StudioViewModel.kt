@@ -80,6 +80,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectSource(source: SquigSource) {
+        solveJob?.cancel()
         state = state.copy(
             source = source,
             groups = emptyList(),
@@ -131,6 +132,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectModel(entry: PhoneEntry) {
+        solveJob?.cancel()
         launchLoad { loadModel(entry, state.target) }
     }
 
@@ -164,6 +166,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectTarget(name: String) {
+        solveJob?.cancel()
         state = state.copy(target = name, loading = true, error = null)
         launchLoad {
             try {
@@ -220,7 +223,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         solveJob = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.Default) {
-                    AutoEqSolver().solve(raw, target, FreqGrid.OPT.freqs, config) { count ->
+                    AutoEqSolver().solveDisplay(raw, target, config) { count ->
                         _solveProgress.value = count
                     }
                 }
