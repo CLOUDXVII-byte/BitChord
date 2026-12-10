@@ -1575,4 +1575,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">Karaoke</string>
+    <string name="karaoke_subtitle">Loại bỏ giọng hát chính trên thiết bị này để bạn hát theo bản nhạc</string>
+    <string name="karaoke_model_missing">Cần mô hình tách giọng để chạy</string>
+    <string name="karaoke_model_downloading">Đang tải mô hình… %1$d%%</string>
+    <string name="karaoke_model_failed">Không thể tải mô hình. Hãy chọn tệp mô hình thay thế.</string>
+    <string name="karaoke_choose_model">Chọn tệp mô hình…</string>
+    <string name="karaoke_download_model">Tải mô hình</string>
+    <string name="karaoke_delete_model">Xóa mô hình</string>
+    <string name="karaoke_bit_perfect_note">Đầu ra bit-perfect bị tắt khi bật karaoke</string>
 </resources>

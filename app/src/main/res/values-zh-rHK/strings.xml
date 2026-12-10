@@ -1635,4 +1635,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">卡拉OK</string>
+    <string name="karaoke_subtitle">在此裝置上移除主唱，讓你跟著伴奏唱歌</string>
+    <string name="karaoke_model_missing">執行前需要分離模型</string>
+    <string name="karaoke_model_downloading">正在下載模型… %1$d%%</string>
+    <string name="karaoke_model_failed">無法下載模型。請改為選擇模型檔案。</string>
+    <string name="karaoke_choose_model">選擇模型檔案…</string>
+    <string name="karaoke_download_model">下載模型</string>
+    <string name="karaoke_delete_model">刪除模型</string>
+    <string name="karaoke_bit_perfect_note">開啟卡拉OK時會關閉位元完美輸出</string>
 </resources>

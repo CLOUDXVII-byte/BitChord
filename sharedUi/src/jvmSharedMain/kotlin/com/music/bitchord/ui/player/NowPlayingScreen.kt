@@ -954,6 +954,19 @@ fun NowPlayingScreen(
     lyricsUnavailable: Boolean,
     lyricsOffsetOpen: Boolean,
     onDismissLyricsOffset: () -> Unit,
+    /**
+     * Karaoke: the host has a separation model to run the current track through.
+     *
+     * Drawn over the lyrics rather than in the transport, because it changes
+     * what the track *is* rather than how loudly it plays, and it belongs next
+     * to the words being sung along to.
+     */
+    karaokeAvailable: Boolean = false,
+    karaokeEnabled: Boolean = false,
+    /** How much of the separated lead vocal is mixed back in, 0..1. */
+    karaokeVocalGain: Float = 0.15f,
+    onToggleKaraoke: () -> Unit = {},
+    onKaraokeVocalGain: (Float) -> Unit = {},
     /** The width of the window the player is in — see [fullBleedArtworkAvailable]. */
     windowWidth: Dp,
     /**
@@ -4409,6 +4422,22 @@ fun NowPlayingScreen(
                                         // opacity is on its way to gone, not a target.
                                         enabled = translateShown && !lyrics.isNullOrEmpty(),
                                         onClick = lyricsTranslation.toggleTranslation,
+                                    )
+                                }
+                            }
+                            if (karaokeAvailable && translateShown && !lyricPicker.picking) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 44.dp)
+                                        .graphicsLayer { alpha = translateFade },
+                                ) {
+                                    KaraokeControl(
+                                        available = karaokeAvailable,
+                                        enabled = karaokeEnabled,
+                                        vocalGain = karaokeVocalGain,
+                                        onToggle = onToggleKaraoke,
+                                        onVocalGain = onKaraokeVocalGain,
                                     )
                                 }
                             }

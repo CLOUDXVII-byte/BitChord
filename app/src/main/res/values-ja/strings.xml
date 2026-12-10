@@ -1636,4 +1636,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">カラオケ</string>
+    <string name="karaoke_subtitle">この端末でリードボーカルを除去し、曲に合わせて歌えます</string>
+    <string name="karaoke_model_missing">実行するには分離モデルが必要です</string>
+    <string name="karaoke_model_downloading">モデルをダウンロード中… %1$d%%</string>
+    <string name="karaoke_model_failed">モデルをダウンロードできませんでした。代わりにモデルファイルを選択してください。</string>
+    <string name="karaoke_choose_model">モデルファイルを選択…</string>
+    <string name="karaoke_download_model">モデルをダウンロード</string>
+    <string name="karaoke_delete_model">モデルを削除</string>
+    <string name="karaoke_bit_perfect_note">カラオケがオンの間はビットパーフェクト出力はオフになります</string>
 </resources>

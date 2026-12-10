@@ -38,6 +38,10 @@
     <string name="high_quality_upgrading">High quality, upgrading</string>
     <string name="increase_lyrics_offset">Increase lyrics offset</string>
     <string name="instrumental">Instrumental</string>
+    <string name="karaoke">Karaoke</string>
+    <string name="karaoke_off">Karaoke off</string>
+    <string name="karaoke_vocal_level">Vocal level</string>
+    <string name="karaoke_unavailable">Karaoke needs a model file. Add one in Settings → Playback.</string>
     <string name="like">Like</string>
     <string name="listen_together">Listen together</string>
     <string name="listen_together_away">Away — their slot is held</string>

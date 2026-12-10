@@ -1664,4 +1664,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">कराओके</string>
+    <string name="karaoke_subtitle">इस डिवाइस पर मुख्य स्वर हटाता है ताकि आप ट्रैक पर गा सकें</string>
+    <string name="karaoke_model_missing">चलाने से पहले एक पृथक्करण मॉडल चाहिए</string>
+    <string name="karaoke_model_downloading">मॉडल डाउनलोड हो रहा है… %1$d%%</string>
+    <string name="karaoke_model_failed">मॉडल डाउनलोड नहीं हो सका। इसके बजाय मॉडल फ़ाइल चुनें।</string>
+    <string name="karaoke_choose_model">मॉडल फ़ाइल चुनें…</string>
+    <string name="karaoke_download_model">मॉडल डाउनलोड करें</string>
+    <string name="karaoke_delete_model">मॉडल हटाएँ</string>
+    <string name="karaoke_bit_perfect_note">कराओके चालू होने पर बिट-परफ़ेक्ट आउटपुट बंद रहता है</string>
 </resources>

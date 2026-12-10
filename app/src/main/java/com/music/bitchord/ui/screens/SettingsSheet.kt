@@ -165,6 +165,7 @@ import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
 import com.music.bitchord.data.settings.AutomixPerformanceMode
+import com.music.bitchord.playback.karaoke.KaraokeModels
 import com.music.bitchord.playback.smart.AutomixModels
 import com.music.bitchord.R
 import com.music.bitchord.data.sources.DeviceCodecs
@@ -242,6 +243,8 @@ fun SettingsScreen(
     val automixModels by AutomixModels.state.collectAsStateWithLifecycle()
     val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
+    val karaokeEnabled by AppSettings.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeModel by KaraokeModels.state.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
@@ -391,6 +394,17 @@ fun SettingsScreen(
      * means neither direction needs a storage permission, since the grant
      * arrives with the document they picked.
      */
+    /**
+     * A separation model the listener already has. The weights are not shipped
+     * in the APK, and this is the path that works before a release asset
+     * exists -- the grant arrives with the document, so no storage permission.
+     */
+    val karaokeModelPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        backupScope.launch { KaraokeModels.importFrom(context, uri) }
+    }
     val exportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { target ->
@@ -1001,6 +1015,63 @@ fun SettingsScreen(
                             )
                         },
                         onClick = { AppSettings.setSkipSilence(!skipSilence) },
+                    )
+                }
+            }
+            val karaokeTitle = stringResource(R.string.karaoke)
+            row(karaokeTitle, "karaoke", "vocal", "sing", "instrumental", "stem", "remove") {
+                SettingsRow(
+                    icon = SfIcons.Karaoke,
+                    title = karaokeTitle,
+                    subtitle = buildString {
+                        append(
+                            when (val state = karaokeModel) {
+                                KaraokeModels.State.Ready -> stringResource(R.string.karaoke_subtitle)
+                                KaraokeModels.State.Missing ->
+                                    stringResource(R.string.karaoke_model_missing)
+                                is KaraokeModels.State.Downloading -> stringResource(
+                                    R.string.karaoke_model_downloading,
+                                    (state.fraction * 100).toInt(),
+                                )
+                                KaraokeModels.State.Failed ->
+                                    stringResource(R.string.karaoke_model_failed)
+                            },
+                        )
+                        if (karaokeEnabled && bitPerfectReady) {
+                            append("\n")
+                            append(stringResource(R.string.karaoke_bit_perfect_note))
+                        }
+                    },
+                    trailing = {
+                        IosSwitch(
+                            checked = karaokeEnabled,
+                            onCheckedChange = AppSettings::setKaraokeEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setKaraokeEnabled(!karaokeEnabled) },
+                )
+            }
+            if (karaokeEnabled && karaokeModel !is KaraokeModels.State.Ready) {
+                row("model", "karaoke", "onnx", "mdx") {
+                    SettingsRow(
+                        title = stringResource(R.string.karaoke_choose_model),
+                        onClick = { karaokeModelPicker.launch(arrayOf("*/*")) },
+                    )
+                }
+                if (KaraokeModels.isPinned) {
+                    row("download", "karaoke", "model") {
+                        SettingsRow(
+                            title = stringResource(R.string.karaoke_download_model),
+                            onClick = { KaraokeModels.requestDownload() },
+                        )
+                    }
+                }
+            }
+            if (karaokeModel is KaraokeModels.State.Ready) {
+                row("delete", "karaoke", "model", "storage") {
+                    SettingsRow(
+                        title = stringResource(R.string.karaoke_delete_model),
+                        onClick = { KaraokeModels.delete() },
                     )
                 }
             }

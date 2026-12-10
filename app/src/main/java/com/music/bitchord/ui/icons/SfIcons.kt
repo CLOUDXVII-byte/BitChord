@@ -218,6 +218,7 @@ object SfIcons {
     val Heart: ImageVector by lazy { bold(SfSymbols.Monochrome.SFHeart) }
     val HeartFill: ImageVector by lazy { bold(SfSymbols.Monochrome.SFHeartFill) }
     val Info: ImageVector by lazy { bold(SfSymbols.Monochrome.SFInfoCircle) }
+    val Karaoke: ImageVector by lazy { bold(SfSymbols.Monochrome.SFMusicMicrophone) }
     val Open: ImageVector by lazy { bold(SfSymbols.Monochrome.SFChevronRight) }
     val Pencil: ImageVector by lazy { bold(SfSymbols.Monochrome.SFPencil) }
     val Pin: ImageVector by lazy { bold(SfSymbols.Monochrome.SFPin) }

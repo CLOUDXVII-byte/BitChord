@@ -1511,4 +1511,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">노래방</string>
+    <string name="karaoke_subtitle">이 기기에서 리드 보컬을 제거해 트랙에 맞춰 노래할 수 있습니다</string>
+    <string name="karaoke_model_missing">실행하려면 분리 모델이 필요합니다</string>
+    <string name="karaoke_model_downloading">모델 다운로드 중… %1$d%%</string>
+    <string name="karaoke_model_failed">모델을 다운로드하지 못했습니다. 대신 모델 파일을 선택하세요.</string>
+    <string name="karaoke_choose_model">모델 파일 선택…</string>
+    <string name="karaoke_download_model">모델 다운로드</string>
+    <string name="karaoke_delete_model">모델 삭제</string>
+    <string name="karaoke_bit_perfect_note">노래방이 켜져 있는 동안 비트 퍼펙트 출력이 꺼집니다</string>
 </resources>

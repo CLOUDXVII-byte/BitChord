@@ -1670,4 +1670,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">Karaoké</string>
+    <string name="karaoke_subtitle">Retire la voix principale sur cet appareil pour chanter par-dessus le morceau</string>
+    <string name="karaoke_model_missing">Nécessite un modèle de séparation pour fonctionner</string>
+    <string name="karaoke_model_downloading">Téléchargement du modèle… %1$d%%</string>
+    <string name="karaoke_model_failed">Impossible de télécharger le modèle. Choisissez plutôt un fichier de modèle.</string>
+    <string name="karaoke_choose_model">Choisir un fichier de modèle…</string>
+    <string name="karaoke_download_model">Télécharger le modèle</string>
+    <string name="karaoke_delete_model">Supprimer le modèle</string>
+    <string name="karaoke_bit_perfect_note">La sortie bit-perfect est désactivée tant que le karaoké est actif</string>
 </resources>

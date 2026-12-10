@@ -294,6 +294,16 @@
     <string name="automix_mode_performance_subtitle">4 threads · fastest analysis · higher heat and battery use</string>
     <string name="skip_silence">Skip silence</string>
     <string name="skip_silence_subtitle">Trim gaps longer than a second</string>
+
+    <string name="karaoke">Karaoke</string>
+    <string name="karaoke_subtitle">Removes the lead vocal on this device so you can sing over the track</string>
+    <string name="karaoke_model_missing">Needs a separation model before it can run</string>
+    <string name="karaoke_model_downloading">Downloading the model… %1$d%%</string>
+    <string name="karaoke_model_failed">The model could not be fetched. Choose a model file instead.</string>
+    <string name="karaoke_choose_model">Choose model file…</string>
+    <string name="karaoke_download_model">Download model</string>
+    <string name="karaoke_delete_model">Delete model</string>
+    <string name="karaoke_bit_perfect_note">Bit-perfect output is switched off while karaoke is on</string>
     <string name="skip_silence_float_subtitle">Unavailable on 32-bit float output</string>
     <string name="content_preferences">Content Preferences</string>
     <string name="hide_recents">Hide Recents</string>

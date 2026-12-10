@@ -301,6 +301,14 @@ object AppSettings {
     val automixPerformanceMode = MutableStateFlow(AutomixPerformanceMode.BALANCED)
     val skipSilence = MutableStateFlow(false)
 
+    /**
+     * Karaoke: on-device vocal separation, with [karaokeVocalGain] of the
+     * separated vocal mixed back in. Off by default because it is the most
+     * expensive thing the player can do to a stream.
+     */
+    val karaokeEnabled = MutableStateFlow(false)
+    val karaokeVocalGain = MutableStateFlow(0.15f)
+
     /** Requested PCM representation at the Android AudioTrack boundary. */
     val outputPcmMode = MutableStateFlow(OutputPcmMode.PCM_16)
 
@@ -1095,6 +1103,8 @@ object AppSettings {
             )
         }.getOrDefault(AutomixPerformanceMode.BALANCED)
         skipSilence.value = prefs.getBoolean(KEY_SKIP_SILENCE, false)
+        karaokeEnabled.value = prefs.getBoolean(KEY_KARAOKE_ENABLED, false)
+        karaokeVocalGain.value = prefs.getFloat(KEY_KARAOKE_VOCAL_GAIN, 0.15f).coerceIn(0f, 1f)
         outputPcmMode.value = runCatching {
             OutputPcmMode.valueOf(
                 prefs.getString(KEY_OUTPUT_PCM_MODE, OutputPcmMode.PCM_16.name)
@@ -1464,6 +1474,17 @@ object AppSettings {
     fun setSkipSilence(value: Boolean) {
         skipSilence.value = value
         prefs.edit().putBoolean(KEY_SKIP_SILENCE, value).apply()
+    }
+
+    fun setKaraokeEnabled(value: Boolean) {
+        karaokeEnabled.value = value
+        prefs.edit().putBoolean(KEY_KARAOKE_ENABLED, value).apply()
+    }
+
+    fun setKaraokeVocalGain(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        karaokeVocalGain.value = clamped
+        prefs.edit().putFloat(KEY_KARAOKE_VOCAL_GAIN, clamped).apply()
     }
 
     fun setDolbyAtmos(value: Boolean) {
@@ -2467,6 +2488,8 @@ object AppSettings {
     private const val KEY_SLEEP_TIMER_FADE_OUT = "sleep_timer_fade_out"
     private const val KEY_AUTOMIX_PERFORMANCE_MODE = "automix_performance_mode"
     private const val KEY_SKIP_SILENCE = "skip_silence"
+    private const val KEY_KARAOKE_ENABLED = "karaoke_enabled"
+    private const val KEY_KARAOKE_VOCAL_GAIN = "karaoke_vocal_gain"
     private const val KEY_OUTPUT_PCM_MODE = "output_pcm_mode"
     private const val KEY_PREFER_USB_DAC = "prefer_usb_dac"
     private const val KEY_BIT_PERFECT_MODE = "bit_perfect_mode"

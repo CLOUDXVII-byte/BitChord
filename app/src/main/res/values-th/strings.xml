@@ -1641,4 +1641,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">คาราโอเกะ</string>
+    <string name="karaoke_subtitle">ตัดเสียงร้องหลักบนอุปกรณ์นี้เพื่อให้คุณร้องตามเพลงได้</string>
+    <string name="karaoke_model_missing">ต้องมีโมเดลแยกเสียงก่อนจึงจะทำงานได้</string>
+    <string name="karaoke_model_downloading">กำลังดาวน์โหลดโมเดล… %1$d%%</string>
+    <string name="karaoke_model_failed">ดาวน์โหลดโมเดลไม่สำเร็จ เลือกไฟล์โมเดลแทน</string>
+    <string name="karaoke_choose_model">เลือกไฟล์โมเดล…</string>
+    <string name="karaoke_download_model">ดาวน์โหลดโมเดล</string>
+    <string name="karaoke_delete_model">ลบโมเดล</string>
+    <string name="karaoke_bit_perfect_note">เอาต์พุตบิตเพอร์เฟกต์จะปิดขณะเปิดคาราโอเกะ</string>
 </resources>

@@ -1621,4 +1621,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">Karaoke</string>
+    <string name="karaoke_subtitle">Bu cihazda ana vokali kaldırır, böylece parçanın üzerine söyleyebilirsin</string>
+    <string name="karaoke_model_missing">Çalışması için bir ayırma modeli gerekir</string>
+    <string name="karaoke_model_downloading">Model indiriliyor… %1$d%%</string>
+    <string name="karaoke_model_failed">Model indirilemedi. Bunun yerine bir model dosyası seç.</string>
+    <string name="karaoke_choose_model">Model dosyası seç…</string>
+    <string name="karaoke_download_model">Modeli indir</string>
+    <string name="karaoke_delete_model">Modeli sil</string>
+    <string name="karaoke_bit_perfect_note">Karaoke açıkken bit-perfect çıkış kapatılır</string>
 </resources>

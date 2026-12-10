@@ -50,6 +50,9 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import com.music.bitchord.playback.karaoke.KaraokeModels
+import com.music.bitchord.playback.karaoke.KaraokeProcessor
+import com.music.bitchord.playback.karaoke.OnnxKaraokeSeparator
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -679,6 +682,20 @@ class PlaybackService : MediaLibraryService() {
     private val equalizerProcessorB = EqualizerProcessor()
     private val transitionFilterA = TransitionFilterProcessor()
     private val transitionFilterB = TransitionFilterProcessor()
+
+    /**
+     * Karaoke, one per player for the same reason as every other stage: each
+     * sink keeps its own ring buffers and its own window in flight. The
+     * separator itself is shared, so a crossfade does not open the weights
+     * twice -- see [OnnxKaraokeSeparator].
+     */
+    private val karaokeProcessorA = KaraokeProcessor()
+    private val karaokeProcessorB = KaraokeProcessor()
+    @Volatile private var karaokeSeparator: OnnxKaraokeSeparator? = null
+    private var karaokeJob: Job? = null
+
+    /** The bit-perfect mode karaoke displaced, restored when it is switched off. */
+    private var karaokeDisplacedBitPerfect: BitPerfectMode? = null
 
     /**
      * Loudness normalization, one per player like the other stages — see
@@ -1924,6 +1941,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorA,
             transitionFilterA,
             loudnessA,
+            karaokeProcessorA,
             ownsSession = true,
         )
         val sparePlayer = buildPlayer(
@@ -1931,6 +1949,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorB,
             transitionFilterB,
             loudnessB,
+            karaokeProcessorB,
             ownsSession = false,
         )
         player = exoPlayer
@@ -4211,9 +4230,10 @@ class PlaybackService : MediaLibraryService() {
         equalizer: EqualizerProcessor,
         filter: TransitionFilterProcessor,
         loudness: LoudnessProcessor,
+        karaoke: KaraokeProcessor,
         ownsSession: Boolean,
     ): ExoPlayer = ExoPlayer.Builder(this)
-        .setRenderersFactory(silenceSkippingRenderers(spatial, equalizer, filter, loudness))
+        .setRenderersFactory(silenceSkippingRenderers(spatial, equalizer, filter, loudness, karaoke))
         .setMediaSourceFactory(requireNotNull(mediaSourceFactory))
         .setLoadControl(farBufferingLoadControl())
         .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ ownsSession)
@@ -7682,6 +7702,7 @@ class PlaybackService : MediaLibraryService() {
         equalizer: EqualizerProcessor,
         transition: TransitionFilterProcessor,
         loudness: LoudnessProcessor,
+        karaoke: KaraokeProcessor,
     ) = object : FfmpegFallbackRenderersFactory(this) {
         init {
             // Do not force PCM_FLOAT onto an OEM speaker mixer merely because
@@ -7762,7 +7783,7 @@ class PlaybackService : MediaLibraryService() {
             // them for the same reason: it belongs to the listener and
             // the whole session, while the transition filter belongs to
             // one handoff and has to have the last word on it.
-            val dspChain = DspChain(spatial, equalizer, transition, loudness)
+            val dspChain = DspChain(karaoke, spatial, equalizer, transition, loudness)
             val precision = PrecisionAudioSink(
                 delegate = defaultSink,
                 dspChain = dspChain,
@@ -8033,6 +8054,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorA,
             transitionFilterA,
             loudnessA,
+            karaokeProcessorA,
             ownsSession = true,
         )
         val newSpare = buildPlayer(
@@ -8040,6 +8062,7 @@ class PlaybackService : MediaLibraryService() {
             equalizerProcessorB,
             transitionFilterB,
             loudnessB,
+            karaokeProcessorB,
             ownsSession = false,
         )
         player = newActive
@@ -8127,12 +8150,91 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /** Runs [body] against both players, in whichever roles they currently hold. */
+    /**
+     * Karaoke follows two settings: the switch, and the vocal level.
+     *
+     * The model is opened the first time karaoke is turned on and kept open
+     * across tracks, because a session load is a second or two of reading 90 MB
+     * and the next song should not pay for it again. Turning karaoke off closes
+     * it, which is the only way the memory comes back.
+     *
+     * Bit-perfect output is put aside while karaoke is on and restored when it
+     * is off: that path hands the DAC the decoder's own bytes and skips every
+     * stage after it, so separation could not be heard through it at all.
+     */
+    private fun observeKaraoke() {
+        KaraokeModels.install(this)
+        scope.launch {
+            AppSettings.karaokeVocalGain.collect { gain ->
+                karaokeProcessorA.vocalGain = gain
+                karaokeProcessorB.vocalGain = gain
+            }
+        }
+        scope.launch {
+            AppSettings.karaokeEnabled.collect { on -> applyKaraoke(on) }
+        }
+        scope.launch {
+            // A model that arrives while the switch is already on -- an import
+            // finishing, or a download completing -- starts the effect without
+            // asking the listener to toggle twice.
+            KaraokeModels.state.collect { state ->
+                if (state is KaraokeModels.State.Ready && AppSettings.karaokeEnabled.value) {
+                    applyKaraoke(true)
+                }
+            }
+        }
+    }
+
+    private fun applyKaraoke(on: Boolean) {
+        if (!on) {
+            karaokeJob?.cancel()
+            karaokeJob = null
+            karaokeProcessorA.enabled = false
+            karaokeProcessorB.enabled = false
+            karaokeProcessorA.attach(null)
+            karaokeProcessorB.attach(null)
+            karaokeSeparator = null
+            karaokeDisplacedBitPerfect?.let { mode ->
+                karaokeDisplacedBitPerfect = null
+                AppSettings.setBitPerfectMode(mode)
+            }
+            return
+        }
+        karaokeProcessorA.vocalGain = AppSettings.karaokeVocalGain.value
+        karaokeProcessorB.vocalGain = AppSettings.karaokeVocalGain.value
+        if (karaokeSeparator != null) {
+            karaokeProcessorA.enabled = true
+            karaokeProcessorB.enabled = true
+            return
+        }
+        if (karaokeJob?.isActive == true) return
+        karaokeJob = scope.launch {
+            val file = KaraokeModels.file()
+            if (file == null || !KaraokeModels.isReady()) return@launch
+            val separator = withContext(Dispatchers.IO) { OnnxKaraokeSeparator.open(file, threads = 2) }
+                ?: return@launch
+            karaokeDisplacedBitPerfect = AppSettings.bitPerfectMode.value.takeIf { it != BitPerfectMode.OFF }
+            if (karaokeDisplacedBitPerfect != null) AppSettings.setBitPerfectMode(BitPerfectMode.OFF)
+            karaokeSeparator = separator
+            karaokeProcessorA.attach(separator)
+            karaokeProcessorB.attach(separator)
+            karaokeProcessorA.enabled = true
+            karaokeProcessorB.enabled = true
+            // The sink is holding frames from before the switch; a seek to the
+            // current position is what makes it drop them.
+            player?.let { live ->
+                if (live.playbackState == Player.STATE_READY) live.seekTo(live.currentPosition)
+            }
+        }
+    }
+
     private inline fun eachPlayer(body: (ExoPlayer) -> Unit) {
         player?.let(body)
         spare?.let(body)
     }
 
     private fun observeSettings() {
+        observeKaraoke()
         scope.launch {
             AppSettings.autoMixArtwork.collect {
                 if (autoMixArtworkGeneration?.let { !allowsAnyAutoMixArtwork(it) } == true) {

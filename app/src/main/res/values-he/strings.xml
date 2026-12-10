@@ -1674,4 +1674,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">קריוקי</string>
+    <string name="karaoke_subtitle">מסיר את הקול המוביל במכשיר הזה כדי שתוכלו לשיר על הרצועה</string>
+    <string name="karaoke_model_missing">דורש מודל הפרדה כדי לפעול</string>
+    <string name="karaoke_model_downloading">מוריד את המודל… %1$d%%</string>
+    <string name="karaoke_model_failed">לא ניתן היה להוריד את המודל. בחרו קובץ מודל במקום.</string>
+    <string name="karaoke_choose_model">בחירת קובץ מודל…</string>
+    <string name="karaoke_download_model">הורדת מודל</string>
+    <string name="karaoke_delete_model">מחיקת מודל</string>
+    <string name="karaoke_bit_perfect_note">פלט bit-perfect כבוי כשקריוקי פועל</string>
 </resources>

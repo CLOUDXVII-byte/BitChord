@@ -1635,4 +1635,14 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+
+    <string name="karaoke">Karaoke</string>
+    <string name="karaoke_subtitle">Menghapus vokal utama di perangkat ini agar kamu bisa bernyanyi mengikuti lagu</string>
+    <string name="karaoke_model_missing">Memerlukan model pemisahan sebelum bisa berjalan</string>
+    <string name="karaoke_model_downloading">Mengunduh model… %1$d%%</string>
+    <string name="karaoke_model_failed">Model gagal diunduh. Pilih file model sebagai gantinya.</string>
+    <string name="karaoke_choose_model">Pilih file model…</string>
+    <string name="karaoke_download_model">Unduh model</string>
+    <string name="karaoke_delete_model">Hapus model</string>
+    <string name="karaoke_bit_perfect_note">Output bit-perfect dimatikan selama karaoke aktif</string>
 </resources>
