@@ -1586,4 +1586,7 @@
     <string name="karaoke_download_model">Tải mô hình</string>
     <string name="karaoke_delete_model">Xóa mô hình</string>
     <string name="karaoke_bit_perfect_note">Đầu ra bit-perfect bị tắt khi bật karaoke</string>
+    <string name="karaoke_running">Đang tách trên %1$s</string>
+    <string name="karaoke_starting">Đang mở mô hình tách…</string>
+    <string name="karaoke_start_failed">Không thể khởi động mô hình tách trên thiết bị này.</string>
 </resources>

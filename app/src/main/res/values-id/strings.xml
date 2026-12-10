@@ -1646,4 +1646,7 @@
     <string name="karaoke_download_model">Unduh model</string>
     <string name="karaoke_delete_model">Hapus model</string>
     <string name="karaoke_bit_perfect_note">Output bit-perfect dimatikan selama karaoke aktif</string>
+    <string name="karaoke_running">Memisahkan di %1$s</string>
+    <string name="karaoke_starting">Membuka model pemisahan…</string>
+    <string name="karaoke_start_failed">Model pemisahan tidak dapat dijalankan di perangkat ini.</string>
 </resources>

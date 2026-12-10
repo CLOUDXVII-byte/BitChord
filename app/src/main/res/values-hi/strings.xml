@@ -1675,4 +1675,7 @@
     <string name="karaoke_download_model">मॉडल डाउनलोड करें</string>
     <string name="karaoke_delete_model">मॉडल हटाएँ</string>
     <string name="karaoke_bit_perfect_note">कराओके चालू होने पर बिट-परफ़ेक्ट आउटपुट बंद रहता है</string>
+    <string name="karaoke_running">%1$s पर पृथक्करण हो रहा है</string>
+    <string name="karaoke_starting">पृथक्करण मॉडल खोला जा रहा है…</string>
+    <string name="karaoke_start_failed">इस डिवाइस पर पृथक्करण मॉडल शुरू नहीं हो सका।</string>
 </resources>

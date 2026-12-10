@@ -1522,4 +1522,7 @@
     <string name="karaoke_download_model">모델 다운로드</string>
     <string name="karaoke_delete_model">모델 삭제</string>
     <string name="karaoke_bit_perfect_note">노래방이 켜져 있는 동안 비트 퍼펙트 출력이 꺼집니다</string>
+    <string name="karaoke_running">%1$s에서 분리 중</string>
+    <string name="karaoke_starting">분리 모델을 여는 중…</string>
+    <string name="karaoke_start_failed">이 기기에서는 분리 모델을 시작할 수 없습니다.</string>
 </resources>

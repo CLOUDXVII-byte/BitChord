@@ -305,6 +305,9 @@
     <string name="karaoke_download_model">Download model</string>
     <string name="karaoke_delete_model">Delete model</string>
     <string name="karaoke_bit_perfect_note">Bit-perfect output is switched off while karaoke is on</string>
+    <string name="karaoke_running">Separating on %1$s</string>
+    <string name="karaoke_starting">Opening the separation model…</string>
+    <string name="karaoke_start_failed">The separation model could not start on this device.</string>
     <string name="skip_silence_float_subtitle">Unavailable on 32-bit float output</string>
     <string name="content_preferences">Content Preferences</string>
     <string name="hide_recents">Hide Recents</string>

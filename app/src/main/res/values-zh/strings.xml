@@ -1646,4 +1646,7 @@
     <string name="karaoke_download_model">下载模型</string>
     <string name="karaoke_delete_model">删除模型</string>
     <string name="karaoke_bit_perfect_note">开启卡拉OK时会关闭位完美输出</string>
+    <string name="karaoke_running">正在 %1$s 上分离</string>
+    <string name="karaoke_starting">正在打开分离模型…</string>
+    <string name="karaoke_start_failed">此设备无法启动分离模型。</string>
 </resources>

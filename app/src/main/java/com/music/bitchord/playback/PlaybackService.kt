@@ -51,6 +51,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import com.music.bitchord.playback.karaoke.KaraokeModels
+import com.music.bitchord.playback.karaoke.KaraokeRuntime
 import com.music.bitchord.playback.karaoke.KaraokeProcessor
 import com.music.bitchord.playback.karaoke.OnnxKaraokeSeparator
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -8194,6 +8195,7 @@ class PlaybackService : MediaLibraryService() {
             karaokeProcessorA.attach(null)
             karaokeProcessorB.attach(null)
             karaokeSeparator = null
+            KaraokeRuntime.set(KaraokeRuntime.Status.Off)
             karaokeDisplacedBitPerfect?.let { mode ->
                 karaokeDisplacedBitPerfect = null
                 AppSettings.setBitPerfectMode(mode)
@@ -8205,19 +8207,28 @@ class PlaybackService : MediaLibraryService() {
         if (karaokeSeparator != null) {
             karaokeProcessorA.enabled = true
             karaokeProcessorB.enabled = true
+            karaokeSeparator?.let { KaraokeRuntime.set(KaraokeRuntime.Status.Running(it.provider)) }
             return
         }
         if (karaokeJob?.isActive == true) return
         karaokeJob = scope.launch {
             val file = KaraokeModels.file()
-            if (file == null || !KaraokeModels.isReady()) return@launch
+            if (file == null || !KaraokeModels.isReady()) {
+                KaraokeRuntime.set(KaraokeRuntime.Status.Off)
+                return@launch
+            }
+            KaraokeRuntime.set(KaraokeRuntime.Status.Starting)
             val separator = withContext(Dispatchers.IO) {
                 OnnxKaraokeSeparator.open(
                     file,
                     predictsVocal = KaraokeModels.MODEL.predictsVocal,
                     threads = 2,
                 )
-            } ?: return@launch
+            }
+            if (separator == null) {
+                KaraokeRuntime.set(KaraokeRuntime.Status.Failed)
+                return@launch
+            }
             karaokeDisplacedBitPerfect = AppSettings.bitPerfectMode.value.takeIf { it != BitPerfectMode.OFF }
             if (karaokeDisplacedBitPerfect != null) AppSettings.setBitPerfectMode(BitPerfectMode.OFF)
             karaokeSeparator = separator
@@ -8225,6 +8236,7 @@ class PlaybackService : MediaLibraryService() {
             karaokeProcessorB.attach(separator)
             karaokeProcessorA.enabled = true
             karaokeProcessorB.enabled = true
+            KaraokeRuntime.set(KaraokeRuntime.Status.Running(separator.provider))
             // The sink is holding frames from before the switch; a seek to the
             // current position is what makes it drop them.
             player?.let { live ->

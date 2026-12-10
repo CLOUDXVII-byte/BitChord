@@ -1675,4 +1675,7 @@
     <string name="karaoke_download_model">Modell herunterladen</string>
     <string name="karaoke_delete_model">Modell löschen</string>
     <string name="karaoke_bit_perfect_note">Bit-perfekte Ausgabe ist deaktiviert, solange Karaoke an ist</string>
+    <string name="karaoke_running">Trennung läuft auf %1$s</string>
+    <string name="karaoke_starting">Trennmodell wird geöffnet…</string>
+    <string name="karaoke_start_failed">Das Trennmodell konnte auf diesem Gerät nicht gestartet werden.</string>
 </resources>

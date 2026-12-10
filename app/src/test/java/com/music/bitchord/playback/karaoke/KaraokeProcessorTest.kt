@@ -4,7 +4,10 @@ import com.music.bitchord.playback.audio.AudioBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The karaoke stage's contract, checked on the numbers rather than on flags.
@@ -199,6 +202,67 @@ class KaraokeProcessorTest {
         assertTrue("the ring never filled", accepted < 100)
         assertTrue("the ring still claims room", !stalled.hasRoom(1024))
         assertEquals("one window was handed to the worker", 1, queued.size)
+    }
+
+    @Test
+    fun `a window that never answers gives up instead of freezing playback`() {
+        // Inference that never returns: the audio thread must stop waiting for
+        // it and hand the mix back rather than leave the track silent for the
+        // rest of the song.
+        val gate = CountDownLatch(1)
+        val worker = Executors.newSingleThreadExecutor()
+        val processor = KaraokeProcessor(executor = worker, stallTimeoutMs = 60).apply {
+            configure(SAMPLE_RATE, 2)
+            attach(
+                FakeSeparator(400, 100) {
+                    gate.await(5, TimeUnit.SECONDS)
+                    null
+                },
+            )
+            enabled = true
+        }
+        try {
+            processor.process(block(400) { 0.5f })
+            assertTrue("the stage never started a window", processor.isActive)
+
+            Thread.sleep(150)
+
+            val after = block(128) { 0.25f }
+            processor.process(after)
+            assertEquals("the block must pass through untouched", 128, after.frameCount)
+            assertEquals(0.25f, after.samples[0], 0f)
+            assertTrue("the stage must stand down after the deadline", !processor.isActive)
+        } finally {
+            gate.countDown()
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a full ring stops blocking the renderer once the deadline passes`() {
+        val gate = CountDownLatch(1)
+        val worker = Executors.newSingleThreadExecutor()
+        val processor = KaraokeProcessor(executor = worker, stallTimeoutMs = 60).apply {
+            configure(SAMPLE_RATE, 2)
+            attach(
+                FakeSeparator(400, 100) {
+                    gate.await(5, TimeUnit.SECONDS)
+                    null
+                },
+            )
+            enabled = true
+        }
+        try {
+            processor.process(block(400) { 0.5f })
+            assertTrue("the ring must refuse input while a window is in flight", !processor.hasRoom(100_000))
+
+            Thread.sleep(150)
+
+            assertTrue("backpressure must end with the deadline", processor.hasRoom(100_000))
+        } finally {
+            gate.countDown()
+            worker.shutdownNow()
+        }
     }
 
     private companion object {

@@ -1647,4 +1647,7 @@
     <string name="karaoke_download_model">モデルをダウンロード</string>
     <string name="karaoke_delete_model">モデルを削除</string>
     <string name="karaoke_bit_perfect_note">カラオケがオンの間はビットパーフェクト出力はオフになります</string>
+    <string name="karaoke_running">%1$s で分離中</string>
+    <string name="karaoke_starting">分離モデルを開いています…</string>
+    <string name="karaoke_start_failed">この端末では分離モデルを起動できませんでした。</string>
 </resources>

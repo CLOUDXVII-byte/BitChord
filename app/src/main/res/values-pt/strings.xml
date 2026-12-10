@@ -1685,4 +1685,7 @@
     <string name="karaoke_download_model">Transferir modelo</string>
     <string name="karaoke_delete_model">Eliminar modelo</string>
     <string name="karaoke_bit_perfect_note">A saída bit-perfect é desativada enquanto o karaokê está ativo</string>
+    <string name="karaoke_running">Separando em %1$s</string>
+    <string name="karaoke_starting">A abrir o modelo de separação…</string>
+    <string name="karaoke_start_failed">Não foi possível iniciar o modelo de separação neste dispositivo.</string>
 </resources>

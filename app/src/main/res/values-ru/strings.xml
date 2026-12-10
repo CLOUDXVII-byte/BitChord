@@ -1719,4 +1719,7 @@
     <string name="karaoke_download_model">Загрузить модель</string>
     <string name="karaoke_delete_model">Удалить модель</string>
     <string name="karaoke_bit_perfect_note">Бит-перфект вывод отключается, пока включено караоке</string>
+    <string name="karaoke_running">Разделение на %1$s</string>
+    <string name="karaoke_starting">Открытие модели разделения…</string>
+    <string name="karaoke_start_failed">Не удалось запустить модель разделения на этом устройстве.</string>
 </resources>

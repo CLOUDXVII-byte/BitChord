@@ -1632,4 +1632,7 @@
     <string name="karaoke_download_model">Modeli indir</string>
     <string name="karaoke_delete_model">Modeli sil</string>
     <string name="karaoke_bit_perfect_note">Karaoke açıkken bit-perfect çıkış kapatılır</string>
+    <string name="karaoke_running">%1$s üzerinde ayırma</string>
+    <string name="karaoke_starting">Ayırma modeli açılıyor…</string>
+    <string name="karaoke_start_failed">Ayırma modeli bu cihazda başlatılamadı.</string>
 </resources>

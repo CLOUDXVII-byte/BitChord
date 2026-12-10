@@ -167,6 +167,7 @@ import com.music.bitchord.playback.AudioOutputStatus
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
 import com.music.bitchord.data.settings.AutomixPerformanceMode
 import com.music.bitchord.playback.karaoke.KaraokeModels
+import com.music.bitchord.playback.karaoke.KaraokeRuntime
 import com.music.bitchord.playback.smart.AutomixModels
 import com.music.bitchord.R
 import com.music.bitchord.data.sources.DeviceCodecs
@@ -246,6 +247,7 @@ fun SettingsScreen(
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val karaokeEnabled by AppSettings.karaokeEnabled.collectAsStateWithLifecycle()
     val karaokeModel by KaraokeModels.state.collectAsStateWithLifecycle()
+    val karaokeRuntime by KaraokeRuntime.status.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
@@ -1038,6 +1040,26 @@ fun SettingsScreen(
                                     stringResource(R.string.karaoke_model_failed)
                             },
                         )
+                        // The model being on disk is only half the answer: the
+                        // switch can be on with no session open behind it, and
+                        // from here those two look exactly alike.
+                        if (karaokeEnabled) {
+                            when (val runtime = karaokeRuntime) {
+                                is KaraokeRuntime.Status.Running -> {
+                                    append("\n")
+                                    append(stringResource(R.string.karaoke_running, runtime.provider))
+                                }
+                                KaraokeRuntime.Status.Starting -> {
+                                    append("\n")
+                                    append(stringResource(R.string.karaoke_starting))
+                                }
+                                KaraokeRuntime.Status.Failed -> {
+                                    append("\n")
+                                    append(stringResource(R.string.karaoke_start_failed))
+                                }
+                                KaraokeRuntime.Status.Off -> Unit
+                            }
+                        }
                         if (karaokeEnabled && bitPerfectReady) {
                             append("\n")
                             append(stringResource(R.string.karaoke_bit_perfect_note))

@@ -4,13 +4,10 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
-import ai.onnxruntime.providers.NNAPIFlags
-import android.os.Build
 import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.EnumSet
 import kotlin.math.abs
 
 /**
@@ -220,19 +217,20 @@ class OnnxKaraokeSeparator private constructor(
         }
 
         /**
-         * NNAPI first where the platform supports FP16, then XNNPACK, then the
-         * CPU provider. Each attempt is independent: a provider that cannot
-         * take the graph leaves nothing behind for the next one.
+         * XNNPACK first, then the CPU provider. Each attempt is independent: a
+         * provider that cannot take the graph leaves nothing behind for the
+         * next one.
+         *
+         * NNAPI is deliberately not in this list. It accepts this graph on most
+         * devices -- the driver partitions it and quietly runs the rest on the
+         * CPU -- and then takes an order of magnitude longer per window than
+         * XNNPACK does, which on a real-time path is worse than not having it:
+         * the stage runs behind the music instead of ahead of it. A provider
+         * that opens the model is not the same thing as one that keeps up with
+         * it, and the only one this feature needs is the second.
          */
         private fun openSession(path: String, threads: Int): Pair<OrtSession, String>? {
             val attempts = buildList {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    add(
-                        "NNAPI" to { options: OrtSession.SessionOptions ->
-                            options.addNnapi(EnumSet.of(NNAPIFlags.USE_FP16))
-                        },
-                    )
-                }
                 add(
                     "XNNPACK" to { options: OrtSession.SessionOptions ->
                         options.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
