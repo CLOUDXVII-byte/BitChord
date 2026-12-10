@@ -1628,6 +1628,7 @@
     <string name="karaoke_model_downloading">Model indiriliyor… %1$d%%</string>
     <string name="karaoke_model_failed">Model indirilemedi. Bunun yerine bir model dosyası seç.</string>
     <string name="karaoke_choose_model">Model dosyası seç…</string>
+    <string name="karaoke_choose_model_subtitle">Bu cihazda zaten bulunan bir model dosyası kullan</string>
     <string name="karaoke_download_model">Modeli indir</string>
     <string name="karaoke_delete_model">Modeli sil</string>
     <string name="karaoke_bit_perfect_note">Karaoke açıkken bit-perfect çıkış kapatılır</string>

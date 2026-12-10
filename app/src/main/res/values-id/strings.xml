@@ -1642,6 +1642,7 @@
     <string name="karaoke_model_downloading">Mengunduh model… %1$d%%</string>
     <string name="karaoke_model_failed">Model gagal diunduh. Pilih file model sebagai gantinya.</string>
     <string name="karaoke_choose_model">Pilih file model…</string>
+    <string name="karaoke_choose_model_subtitle">Pakai file model yang sudah ada di perangkat ini</string>
     <string name="karaoke_download_model">Unduh model</string>
     <string name="karaoke_delete_model">Hapus model</string>
     <string name="karaoke_bit_perfect_note">Output bit-perfect dimatikan selama karaoke aktif</string>

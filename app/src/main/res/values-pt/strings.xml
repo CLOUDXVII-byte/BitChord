@@ -1681,6 +1681,7 @@
     <string name="karaoke_model_downloading">A transferir o modelo… %1$d%%</string>
     <string name="karaoke_model_failed">Não foi possível obter o modelo. Escolhe um ficheiro de modelo.</string>
     <string name="karaoke_choose_model">Escolher ficheiro de modelo…</string>
+    <string name="karaoke_choose_model_subtitle">Usar um ficheiro de modelo que já esteja neste dispositivo</string>
     <string name="karaoke_download_model">Transferir modelo</string>
     <string name="karaoke_delete_model">Eliminar modelo</string>
     <string name="karaoke_bit_perfect_note">A saída bit-perfect é desativada enquanto o karaokê está ativo</string>

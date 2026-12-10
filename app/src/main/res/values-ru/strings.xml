@@ -1715,6 +1715,7 @@
     <string name="karaoke_model_downloading">Загрузка модели… %1$d%%</string>
     <string name="karaoke_model_failed">Не удалось загрузить модель. Выберите файл модели.</string>
     <string name="karaoke_choose_model">Выбрать файл модели…</string>
+    <string name="karaoke_choose_model_subtitle">Использовать файл модели, уже сохранённый на этом устройстве</string>
     <string name="karaoke_download_model">Загрузить модель</string>
     <string name="karaoke_delete_model">Удалить модель</string>
     <string name="karaoke_bit_perfect_note">Бит-перфект вывод отключается, пока включено караоке</string>

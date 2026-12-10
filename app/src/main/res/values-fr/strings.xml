@@ -1677,6 +1677,7 @@
     <string name="karaoke_model_downloading">Téléchargement du modèle… %1$d%%</string>
     <string name="karaoke_model_failed">Impossible de télécharger le modèle. Choisissez plutôt un fichier de modèle.</string>
     <string name="karaoke_choose_model">Choisir un fichier de modèle…</string>
+    <string name="karaoke_choose_model_subtitle">Utiliser un fichier de modèle déjà présent sur cet appareil</string>
     <string name="karaoke_download_model">Télécharger le modèle</string>
     <string name="karaoke_delete_model">Supprimer le modèle</string>
     <string name="karaoke_bit_perfect_note">La sortie bit-perfect est désactivée tant que le karaoké est actif</string>

@@ -8211,8 +8211,13 @@ class PlaybackService : MediaLibraryService() {
         karaokeJob = scope.launch {
             val file = KaraokeModels.file()
             if (file == null || !KaraokeModels.isReady()) return@launch
-            val separator = withContext(Dispatchers.IO) { OnnxKaraokeSeparator.open(file, threads = 2) }
-                ?: return@launch
+            val separator = withContext(Dispatchers.IO) {
+                OnnxKaraokeSeparator.open(
+                    file,
+                    predictsVocal = KaraokeModels.MODEL.predictsVocal,
+                    threads = 2,
+                )
+            } ?: return@launch
             karaokeDisplacedBitPerfect = AppSettings.bitPerfectMode.value.takeIf { it != BitPerfectMode.OFF }
             if (karaokeDisplacedBitPerfect != null) AppSettings.setBitPerfectMode(BitPerfectMode.OFF)
             karaokeSeparator = separator

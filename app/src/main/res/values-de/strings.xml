@@ -1671,6 +1671,7 @@
     <string name="karaoke_model_downloading">Modell wird geladen… %1$d%%</string>
     <string name="karaoke_model_failed">Das Modell konnte nicht geladen werden. Wähle stattdessen eine Modelldatei.</string>
     <string name="karaoke_choose_model">Modelldatei wählen…</string>
+    <string name="karaoke_choose_model_subtitle">Modelldatei verwenden, die bereits auf diesem Gerät liegt</string>
     <string name="karaoke_download_model">Modell herunterladen</string>
     <string name="karaoke_delete_model">Modell löschen</string>
     <string name="karaoke_bit_perfect_note">Bit-perfekte Ausgabe ist deaktiviert, solange Karaoke an ist</string>

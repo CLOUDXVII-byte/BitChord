@@ -3,6 +3,7 @@ package com.music.bitchord.ui.screens
 import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.wear.WatchInstaller
 import android.content.Context
+import android.text.format.Formatter
 import androidx.annotation.StringRes
 import android.content.Intent
 import android.media.AudioFormat
@@ -1052,19 +1053,34 @@ fun SettingsScreen(
                 )
             }
             if (karaokeEnabled && karaokeModel !is KaraokeModels.State.Ready) {
-                row("model", "karaoke", "onnx", "mdx") {
-                    SettingsRow(
-                        title = stringResource(R.string.karaoke_choose_model),
-                        onClick = { karaokeModelPicker.launch(arrayOf("*/*")) },
-                    )
-                }
+                // Downloading first, and the only row with a size on it: picking
+                // a file by hand is the exception, for a model already on the
+                // device, not the way in.
                 if (KaraokeModels.isPinned) {
+                    val context = LocalContext.current
+                    val size = remember(KaraokeModels.MODEL.bytes) {
+                        Formatter.formatShortFileSize(context, KaraokeModels.MODEL.bytes)
+                    }
                     row("download", "karaoke", "model") {
                         SettingsRow(
                             title = stringResource(R.string.karaoke_download_model),
+                            subtitle = when (val state = karaokeModel) {
+                                is KaraokeModels.State.Downloading -> stringResource(
+                                    R.string.karaoke_model_downloading,
+                                    (state.fraction * 100).toInt(),
+                                )
+                                else -> size
+                            },
                             onClick = { KaraokeModels.requestDownload() },
                         )
                     }
+                }
+                row("model", "karaoke", "onnx", "mdx") {
+                    SettingsRow(
+                        title = stringResource(R.string.karaoke_choose_model),
+                        subtitle = stringResource(R.string.karaoke_choose_model_subtitle),
+                        onClick = { karaokeModelPicker.launch(arrayOf("*/*")) },
+                    )
                 }
             }
             if (karaokeModel is KaraokeModels.State.Ready) {

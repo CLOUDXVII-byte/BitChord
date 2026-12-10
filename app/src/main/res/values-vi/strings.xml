@@ -1582,6 +1582,7 @@
     <string name="karaoke_model_downloading">Đang tải mô hình… %1$d%%</string>
     <string name="karaoke_model_failed">Không thể tải mô hình. Hãy chọn tệp mô hình thay thế.</string>
     <string name="karaoke_choose_model">Chọn tệp mô hình…</string>
+    <string name="karaoke_choose_model_subtitle">Dùng tệp mô hình đã có sẵn trên thiết bị này</string>
     <string name="karaoke_download_model">Tải mô hình</string>
     <string name="karaoke_delete_model">Xóa mô hình</string>
     <string name="karaoke_bit_perfect_note">Đầu ra bit-perfect bị tắt khi bật karaoke</string>

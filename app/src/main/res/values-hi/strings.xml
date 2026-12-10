@@ -1671,6 +1671,7 @@
     <string name="karaoke_model_downloading">मॉडल डाउनलोड हो रहा है… %1$d%%</string>
     <string name="karaoke_model_failed">मॉडल डाउनलोड नहीं हो सका। इसके बजाय मॉडल फ़ाइल चुनें।</string>
     <string name="karaoke_choose_model">मॉडल फ़ाइल चुनें…</string>
+    <string name="karaoke_choose_model_subtitle">इस डिवाइस पर पहले से मौजूद मॉडल फ़ाइल का उपयोग करें</string>
     <string name="karaoke_download_model">मॉडल डाउनलोड करें</string>
     <string name="karaoke_delete_model">मॉडल हटाएँ</string>
     <string name="karaoke_bit_perfect_note">कराओके चालू होने पर बिट-परफ़ेक्ट आउटपुट बंद रहता है</string>

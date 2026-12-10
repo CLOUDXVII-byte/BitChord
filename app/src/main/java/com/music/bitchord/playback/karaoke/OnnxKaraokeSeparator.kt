@@ -11,6 +11,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.EnumSet
+import kotlin.math.abs
 
 /**
  * MDX-Net vocal separation through ONNX Runtime.
@@ -19,12 +20,17 @@ import java.util.EnumSet
  *
  * One window of stereo PCM goes through the native complex STFT
  * ([KaraokeSpectrogram]) and comes out as the model's `[1, 4, dim_f, frames]`
- * tensor. The graph returns the instrumental in the same layout, for the low
- * `dim_f` bins only -- that is how MDX-Net is trained: it predicts the band
- * below roughly 15 kHz and the caller keeps the mix's own high band, where
- * vocals carry little energy. Skipping that step would make every karaoke
- * track sound muffled, so the high bins are copied back from the input
- * spectrogram before the inverse transform.
+ * tensor. The graph answers for the low `dim_f` bins only -- that is how
+ * MDX-Net is trained: it predicts the band below roughly 15 kHz and the caller
+ * keeps the mix's own high band, where vocals carry little energy. Skipping
+ * that step would make every karaoke track sound muffled, so the high bins are
+ * copied back from the input spectrogram before the inverse transform.
+ *
+ * Whether the answer is the instrumental or the vocal is the export's choice,
+ * not a property of MDX-Net: the half-size UVR models predict the vocal, the
+ * larger ones the instrumental. [predictsVocal] says which, and the mix is
+ * subtracted in the spectral domain when it is the vocal -- mixing up the two
+ * plays the isolated lead instead of the karaoke track.
  *
  * ## Sizes come from the graph
  *
@@ -48,6 +54,7 @@ class OnnxKaraokeSeparator private constructor(
     private val modelFrames: Int,
     private val fft: Int,
     private val hop: Int,
+    private val predictsVocal: Boolean,
     /** Which execution provider the session opened on, for the settings line. */
     val provider: String,
 ) : KaraokeSeparator {
@@ -72,34 +79,41 @@ class OnnxKaraokeSeparator private constructor(
     override fun separate(interleaved: FloatArray, frames: Int): FloatArray? {
         if (frames != windowFrames || interleaved.size < frames * 2) return null
 
+        // Every export is trained on windows that reach full scale, and a quiet
+        // passage -- the intro of most tracks -- sits well below that, where the
+        // network's answer drifts. Lift the window to full scale, separate, and
+        // put the result back at the level it came in at.
+        var peak = 0f
+        for (index in 0 until frames * 2) {
+            val magnitude = abs(interleaved[index])
+            if (magnitude > peak) peak = magnitude
+        }
+        if (peak <= SILENCE) return interleaved.copyOf(frames * 2)
+        val scale = 1f / peak
+
         val left = FloatArray(frames)
         val right = FloatArray(frames)
         for (frame in 0 until frames) {
-            left[frame] = interleaved[frame * 2]
-            right[frame] = interleaved[frame * 2 + 1]
+            left[frame] = interleaved[frame * 2] * scale
+            right[frame] = interleaved[frame * 2 + 1] * scale
         }
 
         val spectrum = KaraokeSpectrogram.stft(left, right, fft, hop, fullBins) ?: return null
         if (spectrum.size != kTensorChannels * fullBins * modelFrames) return null
 
-        val instrumental = infer(spectrum) ?: return null
+        val predicted = infer(spectrum) ?: return null
+        KaraokeSpectra.merge(spectrum, predicted, fullBins, dimF, modelFrames, predictsVocal)
 
-        // The model answered for the low band; the rest of the mix stays as it
-        // was, which is what keeps cymbals and air from vanishing.
-        for (channel in 0 until kTensorChannels) {
-            val destination = channel * fullBins * modelFrames
-            val source = channel * dimF * modelFrames
-            System.arraycopy(instrumental, source, spectrum, destination, dimF * modelFrames)
-        }
-
-        return KaraokeSpectrogram.istft(
+        val instrumental = KaraokeSpectrogram.istft(
             spectrum,
             fullBins,
             modelFrames,
             windowFrames,
             fft,
             hop,
-        )
+        ) ?: return null
+        for (index in instrumental.indices) instrumental[index] *= peak
+        return instrumental
     }
 
     private fun infer(spectrum: FloatArray): FloatArray? = synchronized(inferenceLock) {
@@ -135,6 +149,9 @@ class OnnxKaraokeSeparator private constructor(
 
         private const val kTensorChannels = 4
 
+        /** Below this the window carries no signal worth separating. */
+        private const val SILENCE = 1e-6f
+
         /** MDX-Net's usual analysis settings; the bin crop comes from the graph. */
         private const val DEFAULT_FFT = 6144
         private const val DEFAULT_HOP = 1024
@@ -151,7 +168,11 @@ class OnnxKaraokeSeparator private constructor(
          * provider would open the graph, or the graph is not the
          * `[1, 4, bins, frames]` shape the rest of this path assumes.
          */
-        fun open(modelFile: File, threads: Int = 2): OnnxKaraokeSeparator? {
+        fun open(
+            modelFile: File,
+            predictsVocal: Boolean = false,
+            threads: Int = 2,
+        ): OnnxKaraokeSeparator? {
             if (!KaraokeSpectrogram.available) {
                 Log.w(TAG, "Native karaoke front end unavailable; karaoke stays off")
                 return null
@@ -193,6 +214,7 @@ class OnnxKaraokeSeparator private constructor(
                 modelFrames = frames,
                 fft = DEFAULT_FFT,
                 hop = DEFAULT_HOP,
+                predictsVocal = predictsVocal,
                 provider = provider,
             )
         }
@@ -237,6 +259,42 @@ class OnnxKaraokeSeparator private constructor(
                 runCatching { options.close() }
             }
             return null
+        }
+    }
+}
+
+/**
+ * Writes a model's answer into a mix's spectrum, in place.
+ *
+ * Split out from the session so the arithmetic -- which half of the split a
+ * given export gives back, and which bins it is allowed to touch -- can be
+ * checked without weights.
+ */
+internal object KaraokeSpectra {
+
+    const val CHANNELS = 4
+
+    /**
+     * Copies or subtracts [predicted] into [spectrum] for the low [dimF] bins
+     * of each channel, leaving the bins above them as the mix had them.
+     */
+    fun merge(
+        spectrum: FloatArray,
+        predicted: FloatArray,
+        fullBins: Int,
+        dimF: Int,
+        frames: Int,
+        predictsVocal: Boolean,
+    ) {
+        val count = dimF * frames
+        for (channel in 0 until CHANNELS) {
+            val destination = channel * fullBins * frames
+            val source = channel * dimF * frames
+            if (predictsVocal) {
+                for (index in 0 until count) spectrum[destination + index] -= predicted[source + index]
+            } else {
+                System.arraycopy(predicted, source, spectrum, destination, count)
+            }
         }
     }
 }

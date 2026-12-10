@@ -1643,6 +1643,7 @@
     <string name="karaoke_model_downloading">モデルをダウンロード中… %1$d%%</string>
     <string name="karaoke_model_failed">モデルをダウンロードできませんでした。代わりにモデルファイルを選択してください。</string>
     <string name="karaoke_choose_model">モデルファイルを選択…</string>
+    <string name="karaoke_choose_model_subtitle">この端末にあるモデルファイルを使う</string>
     <string name="karaoke_download_model">モデルをダウンロード</string>
     <string name="karaoke_delete_model">モデルを削除</string>
     <string name="karaoke_bit_perfect_note">カラオケがオンの間はビットパーフェクト出力はオフになります</string>

@@ -20,33 +20,54 @@ import java.security.MessageDigest
 /**
  * The karaoke separation weights, on disk in `filesDir`.
  *
- * The model is 65-90 MB, so it is not packaged: it is fetched the first time
- * karaoke is switched on, or imported from a file the listener already has.
- * Nothing here decides whether karaoke runs -- the processor does, and until
- * there is a file it simply has no separator and stays out of the way.
+ * The model is tens of megabytes, so it is not packaged: it is downloaded the
+ * first time karaoke is switched on, or imported from a file the listener
+ * already has. Nothing here decides whether karaoke runs -- the processor does,
+ * and until there is a file it simply has no separator and stays out of the way.
  *
  * ## Where the download comes from
  *
- * The same release the Automix models come from, as `model_<fileName>`.
- * [MODEL]'s size and hash are pinned so a release asset cannot be swapped
- * under the app; leaving them at zero means the asset is not published yet,
- * and a download is refused rather than accepted unverified. Importing a local
- * file is the path that works before an asset exists.
+ * [MODEL]'s url, size and hash are pinned, so what arrives is checked before
+ * anything opens it: a mirror that starts serving something else, or a proxy
+ * that truncates the transfer, fails the download instead of installing a file
+ * the separator would then load. Zero size or an empty hash means the entry is
+ * not pinned, and a download is refused rather than accepted unverified.
  */
 object KaraokeModels {
 
-    class Model(val fileName: String, val bytes: Long, val sha256: String)
-
-    private const val RELEASE_URL =
-        "https://github.com/kushagrasinghx/BitChord/releases/latest/download/model_"
+    /**
+     * @param predictsVocal true when the graph answers with the vocal rather
+     *   than the instrumental, in which case the instrumental is what the mix
+     *   has left once the answer is subtracted.
+     */
+    class Model(
+        val fileName: String,
+        val url: String,
+        val bytes: Long,
+        val sha256: String,
+        val predictsVocal: Boolean,
+    )
 
     /**
-     * MDX-Net 2-stem instrumental export.
+     * MDX-Net 2-stem vocal model, the smallest of the UVR exports at 28 MB.
      *
-     * Zero size and empty hash until the asset is published with known
-     * contents; see [isPinned].
+     * Chosen over the larger exports on the audio-separator benchmark, where
+     * its instrumental scores 15.1 dB against 15.4 for the best of them, and
+     * over the 12-second-window sibling of the same size, which costs twice the
+     * latency for 0.3 dB. It answers with the vocal, so the processor's
+     * instrumental is the mix minus this output.
+     *
+     * Served from UVR's own model repository rather than mirrored here: that is
+     * the copy every other UVR front end installs, and the hash below is the
+     * one that repository publishes.
      */
-    val MODEL = Model("karaoke_inst_mdx.onnx", 0L, "")
+    val MODEL = Model(
+        fileName = "kuielab_b_vocals.onnx",
+        url = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/kuielab_b_vocals.onnx",
+        bytes = 29_703_204L,
+        sha256 = "9b7dcb9d878acb0f3e64ff3fd27750faae96577013f6d50f5996875bf4250713",
+        predictsVocal = true,
+    )
 
     sealed interface State {
         /** On disk and ready to be opened. */
@@ -152,7 +173,7 @@ object KaraokeModels {
     private fun fetch() {
         val target = file() ?: return
         val part = File(target.parentFile, "${MODEL.fileName}.part")
-        val url = RELEASE_URL + MODEL.fileName
+        val url = MODEL.url
         _state.value = State.Downloading(0f)
         try {
             Log.i(TAG, "Fetching $url")

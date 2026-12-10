@@ -1642,6 +1642,7 @@
     <string name="karaoke_model_downloading">正在下载模型… %1$d%%</string>
     <string name="karaoke_model_failed">无法获取模型。请改为选择模型文件。</string>
     <string name="karaoke_choose_model">选择模型文件…</string>
+    <string name="karaoke_choose_model_subtitle">使用此设备上已有的模型文件</string>
     <string name="karaoke_download_model">下载模型</string>
     <string name="karaoke_delete_model">删除模型</string>
     <string name="karaoke_bit_perfect_note">开启卡拉OK时会关闭位完美输出</string>
