@@ -44,19 +44,30 @@ class KaraokeStemJob(
 
     /** Runs both passes; returns whether the song's own vocals are complete. */
     fun run(abort: () -> Boolean): Boolean {
+        KaraokeLog.event("JOB", "start $id: ${duration / 1000} s, ${uri.substringBefore('?')}")
         if (duration <= 0) {
             Log.w(TAG, "No duration for $id: nothing to separate against")
+            KaraokeLog.event("JOB", "no duration for $id: nothing to separate against")
             return false
         }
-        if (!pass(KaraokeStems.Store.Quick, null, abort)) return false
+        if (!pass(KaraokeStems.Store.Quick, null, abort)) {
+            KaraokeLog.event("JOB", "quick pass failed or was stopped")
+            return false
+        }
         if (abort()) return false
         KaraokeStems.report(null)
         if (!KaraokeModels.awaitReady(MODEL_WAIT_MS)) {
             Log.i(TAG, "Spleeter is not here; the quick stem stands")
+            KaraokeLog.event("JOB", "model never arrived; the quick stem stands")
             return false
         }
-        val nets = KaraokeNet.open() ?: return false
+        val nets = KaraokeNet.open()
+        if (nets == null) {
+            KaraokeLog.event("JOB", "networks would not open; the quick stem stands")
+            return false
+        }
         val done = pass(KaraokeStems.Store.Full, nets, abort)
+        KaraokeLog.event("JOB", if (done) "full pass complete" else "full pass stopped short; the quick stem stands")
         if (done) {
             // The song's own vocals reach the whole song now.
             KaraokeStems.delete(id, KaraokeStems.Store.Quick)
@@ -85,6 +96,7 @@ class KaraokeStemJob(
         KaraokeStems.writeMeta(id, KaraokeStem.Meta(Spleeter.RATE, total), store)
 
         val spleeter = Spleeter(nets?.first, nets?.second, separate = nets != null)
+        KaraokeLog.event("JOB", "${store.name.lowercase()} pass begins over $duration ms")
         var slow = 0
         spleeter.onChunk = { millis -> if (millis > CHUNK_MS) slow++ }
         val resampler = LinearResampler()
@@ -100,18 +112,27 @@ class KaraokeStemJob(
                     open()?.use {
                         AudioDecoder.decodeRegionStereo(it, atMs / 1000.0, endMs / 1000.0, abort)
                     }
-                }.onFailure { Log.w(TAG, "Decode failed at $atMs ms", it) }.getOrNull() ?: break
+                }.onFailure {
+                    Log.w(TAG, "Decode failed at $atMs ms", it)
+                    KaraokeLog.failure("JOB", "decode failed at ${atMs / 1000} s", it)
+                }.getOrNull() ?: break
                 val (pcm, _) = decoded
+                KaraokeLog.event(
+                    "JOB",
+                    "${store.name.lowercase()} region ${atMs / 1000}-${endMs / 1000} s: ${pcm.left.size} frames at ${pcm.sampleRate.toInt()} Hz",
+                )
                 val samples = resampler.process(pcm.left, pcm.right, pcm.sampleRate)
                 spleeter.feed(samples, samples.size / 2)
                 done += write(out, spleeter.drain())
 
                 if (spleeter.method == KaraokeSeparation.Full && slow >= 2) {
                     Log.i(TAG, "The pair is slower than the song: the voice's network alone")
+                    KaraokeLog.event("JOB", "pair slower than the song: stepping down to the voice's network")
                     spleeter.method = KaraokeSeparation.Light
                     slow = 0
                 } else if (spleeter.method == KaraokeSeparation.Light && slow >= 2) {
                     Log.i(TAG, "The model cannot keep up with this song: leaving the quick stem")
+                    KaraokeLog.event("JOB", "even the voice's network is slower than the song: giving up")
                     return false
                 }
                 KaraokeStems.report(
@@ -136,6 +157,7 @@ class KaraokeStemJob(
             KaraokeStem.Meta(Spleeter.RATE, done, complete = true, method = spleeter.ran.name.lowercase()),
             store,
         )
+        KaraokeLog.event("JOB", "${store.name.lowercase()} stem written: $done frames, method ${spleeter.ran.name.lowercase()}")
         return true
     }
 

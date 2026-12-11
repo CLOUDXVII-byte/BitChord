@@ -28,7 +28,10 @@ class OnnxMaskNet(
                     FloatArray(buffer.remaining()).also { buffer.get(it) }
                 }
             }
-        }.onFailure { Log.w(TAG, "Spleeter network failed", it) }.getOrNull()
+        }.onFailure {
+            Log.w(TAG, "Spleeter network failed", it)
+            KaraokeLog.failure("NET", "inference failed", it)
+        }.getOrNull()
 
     private companion object {
         const val TAG = "OnnxMaskNet"
@@ -54,7 +57,11 @@ object KaraokeNet {
 
     /** The two networks, or null when the bundle is not here or ONNX Runtime will not start. */
     fun open(): Pair<MaskNet, MaskNet>? = synchronized(lock) {
-        if (broken) return null
+        if (broken) {
+            KaraokeLog.event("NET", "asked again after a failure; not retrying")
+            return null
+        }
+        val started = System.currentTimeMillis()
         val env = environment ?: runCatching { OrtEnvironment.getEnvironment() }
             .onFailure { Log.w(TAG, "ONNX Runtime did not start", it) }
             .getOrNull()
@@ -63,15 +70,22 @@ object KaraokeNet {
         val voiceFile = KaraokeModels.vocals()?.takeIf { it.isFile } ?: return null
         val backingFile = KaraokeModels.accompaniment()?.takeIf { it.isFile } ?: return null
         val v = voice ?: runCatching { env.createSession(voiceFile.absolutePath, options()) }
-            .onFailure { Log.w(TAG, "The voice network did not open", it) }
+            .onFailure {
+                Log.w(TAG, "The voice network did not open", it)
+                KaraokeLog.failure("NET", "voice network did not open", it)
+            }
             .getOrNull()
             ?.also { voice = it }
             ?: run { broken = true; return null }
         val b = backing ?: runCatching { env.createSession(backingFile.absolutePath, options()) }
-            .onFailure { Log.w(TAG, "The backing network did not open", it) }
+            .onFailure {
+                Log.w(TAG, "The backing network did not open", it)
+                KaraokeLog.failure("NET", "backing network did not open", it)
+            }
             .getOrNull()
             ?.also { backing = it }
             ?: run { broken = true; return null }
+        KaraokeLog.event("NET", "sessions open in ${System.currentTimeMillis() - started} ms")
         OnnxMaskNet(env, v) to OnnxMaskNet(env, b)
     }
 

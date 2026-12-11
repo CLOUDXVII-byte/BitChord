@@ -1724,4 +1724,10 @@
     <string name="karaoke_start_failed">Не удалось запустить модель разделения на этом устройстве.</string>
     <string name="karaoke_model_ready">Model ready</string>
     <string name="karaoke_separating">Separating vocals… %1$d%%</string>
+    <string name="karaoke_log">Karaoke log</string>
+    <string name="karaoke_log_subtitle">What karaoke did, step by step — for a bug report</string>
+    <string name="karaoke_log_empty">Nothing recorded yet</string>
+    <string name="karaoke_log_copy">Copy</string>
+    <string name="karaoke_log_clear">Clear</string>
+    <string name="karaoke_log_close">Close</string>
 </resources>

@@ -68,6 +68,7 @@ object KaraokeModels {
             folder = File(context.applicationContext.filesDir, FOLDER).apply { mkdirs() }
         }
         _state.value = if (isReady()) State.Ready else State.Missing
+        KaraokeLog.event("MODEL", "install: ${_state.value::class.simpleName} at ${folder?.absolutePath}")
     }
 
     fun vocals(): File? = folder?.let { File(it, VOCALS) }
@@ -120,6 +121,7 @@ object KaraokeModels {
         _state.value = State.Downloading(0f)
         try {
             Log.i(TAG, "Fetching ${MODEL.url}")
+            KaraokeLog.event("MODEL", "fetch ${MODEL.bytes} bytes from ${MODEL.url}")
             Http.client.newCall(Request.Builder().url(MODEL.url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
                 val body = response.body ?: throw IOException("Empty body")
@@ -135,6 +137,11 @@ object KaraokeModels {
                             digest.update(buffer, 0, count)
                             read += count
                             _state.value = State.Downloading((read.toFloat() / MODEL.bytes).coerceIn(0f, 1f))
+                            val percent = (read * 100 / MODEL.bytes).toInt()
+                            val before = ((read - count) * 100 / MODEL.bytes).toInt()
+                            if (percent / 25 != before / 25) {
+                                KaraokeLog.event("MODEL", "downloaded $percent%")
+                            }
                         }
                     }
                 }
@@ -143,11 +150,14 @@ object KaraokeModels {
                     throw IOException("Verification failed ($read bytes, sha256 $hash)")
                 }
             }
+            KaraokeLog.event("MODEL", "sha256 verified, extracting")
             extract(part)
             _state.value = if (isReady()) State.Ready else State.Failed
+            KaraokeLog.event("MODEL", "extracted: ${bytes()} bytes on disk, ${_state.value::class.simpleName}")
             Log.i(TAG, "Spleeter ready (${bytes() / 1024 / 1024} MB)")
         } catch (e: Exception) {
             Log.w(TAG, "Spleeter download failed", e)
+            KaraokeLog.failure("MODEL", "download failed", e)
             _state.value = State.Failed
         } finally {
             part.delete()

@@ -50,6 +50,8 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import com.music.bitchord.BuildConfig
+import com.music.bitchord.playback.karaoke.KaraokeLog
 import com.music.bitchord.playback.karaoke.KaraokeModels
 import com.music.bitchord.playback.karaoke.KaraokeProcessor
 import com.music.bitchord.playback.karaoke.KaraokeStemJob
@@ -1480,6 +1482,7 @@ class PlaybackService : MediaLibraryService() {
         // app's own storage, and neither is touched unless karaoke is on.
         KaraokeStems.install(cacheDir)
         KaraokeModels.install(this)
+        KaraokeLog.enabled = BuildConfig.DEBUG
         localBitrateCache.clear()
         measuredBitrateCache.clear()
         QualityUpgrade.forgetLastSession()
@@ -8207,6 +8210,11 @@ class PlaybackService : MediaLibraryService() {
     private fun updateKaraokeTrack() {
         val song = player?.currentMediaItem?.toSong()
         val id = song?.videoId?.takeIf { it.isNotEmpty() }
+        KaraokeLog.event(
+            "WIRE",
+            "track $id, karaoke ${if (AppSettings.karaokeEnabled.value) "on" else "off"}, " +
+                "file ${song?.localUri ?: song?.localPath ?: "none"}",
+        )
         karaokeProcessorA.trackId = id
         karaokeProcessorB.trackId = id
         if (!AppSettings.karaokeEnabled.value || id == null) {
@@ -8971,6 +8979,7 @@ class PlaybackService : MediaLibraryService() {
         // app's own storage, and neither is touched unless karaoke is on.
         KaraokeStems.install(cacheDir)
         KaraokeModels.install(this)
+        KaraokeLog.enabled = BuildConfig.DEBUG
         localBitrateCache.clear()
         measuredBitrateCache.clear()
         super.onDestroy()

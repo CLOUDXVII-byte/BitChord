@@ -1,5 +1,7 @@
 package com.music.bitchord.ui.screens
 
+import com.music.bitchord.BuildConfig
+import com.music.bitchord.playback.karaoke.KaraokeLog
 import com.music.bitchord.playback.karaoke.KaraokeModels
 import com.music.bitchord.playback.karaoke.KaraokeStems
 import com.music.bitchord.ui.icons.SfIcons
@@ -128,6 +130,9 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -248,6 +253,8 @@ fun SettingsScreen(
     val karaokeEnabled by AppSettings.karaokeEnabled.collectAsStateWithLifecycle()
     val karaokeModel by KaraokeModels.state.collectAsStateWithLifecycle()
     val karaokeProgress by KaraokeStems.progress.collectAsStateWithLifecycle()
+    val karaokeLog by KaraokeLog.lines.collectAsStateWithLifecycle()
+    var showKaraokeLog by remember { mutableStateOf(false) }
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
@@ -1088,6 +1095,58 @@ fun SettingsScreen(
                         onClick = { KaraokeModels.delete() },
                     )
                 }
+            }
+            // Debug builds only: the one place the four silent failures --
+            // download, model, separation, alignment -- can be told apart.
+            if (BuildConfig.DEBUG) {
+                row("log", "karaoke", "debug", "report") {
+                    SettingsRow(
+                        title = stringResource(R.string.karaoke_log),
+                        subtitle = stringResource(R.string.karaoke_log_subtitle),
+                        onClick = { showKaraokeLog = true },
+                    )
+                }
+            }
+            if (showKaraokeLog) {
+                val clipboard = LocalClipboardManager.current
+                AlertDialog(
+                    onDismissRequest = { showKaraokeLog = false },
+                    title = { Text(stringResource(R.string.karaoke_log)) },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                if (karaokeLog.isEmpty()) {
+                                    stringResource(R.string.karaoke_log_empty)
+                                } else {
+                                    karaokeLog.joinToString("\n")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showKaraokeLog = false }) {
+                            Text(stringResource(R.string.karaoke_log_close))
+                        }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = {
+                                clipboard.setText(AnnotatedString(KaraokeLog.snapshot()))
+                            }) {
+                                Text(stringResource(R.string.karaoke_log_copy))
+                            }
+                            TextButton(onClick = { KaraokeLog.clear() }) {
+                                Text(stringResource(R.string.karaoke_log_clear))
+                            }
+                        }
+                    },
+                )
             }
             val sleepTimerFadeOutTitle = stringResource(R.string.sleep_timer_fade_out)
             row(sleepTimerFadeOutTitle, "sleep", "timer", "fade") {

@@ -75,6 +75,7 @@ class KaraokeProcessor(
     private var stem: KaraokeStem? = null
     private var stemFor: String? = null
     private var retryAt = 0L
+    private var notedMissing: String? = null
 
     private var vocals = FloatArray(0)
     private var gain = 0f
@@ -145,6 +146,10 @@ class KaraokeProcessor(
         }
         val reader = readerFor(id)
         if (reader == null) {
+            if (notedMissing != id) {
+                notedMissing = id
+                KaraokeLog.event("STAGE", "no vocals on disk for $id yet: playing the mix")
+            }
             gain = 0f
             position += frames
             return
@@ -152,6 +157,10 @@ class KaraokeProcessor(
         val real = reader.read(position + lag, frames, vocals)
 
         if (real <= 0) {
+            if (notedMissing != "$id-end") {
+                notedMissing = "$id-end"
+                KaraokeLog.event("STAGE", "the vocals for $id end at frame $position; mix from here")
+            }
             gain = 0f
             position += frames
             return
@@ -175,7 +184,15 @@ class KaraokeProcessor(
         stemFor = id
         retryAt = position + sampleRate / 4
         current?.close()
-        stem = source.reader(id, false) ?: source.reader(id, true)
+        val full = source.reader(id, false)
+        stem = full ?: source.reader(id, true)
+        stem?.let {
+            KaraokeLog.event(
+                "STAGE",
+                "vocals for $id: ${if (full != null) "the song's own" else "the quick stand-in"}, ${it.meta.totalFrames} frames",
+            )
+            notedMissing = null
+        }
         return stem
     }
 
@@ -254,6 +271,7 @@ class KaraokeProcessor(
             val result = alignNow() ?: run {
                 if (locked && ++misses >= 2) {
                     Log.i(TAG, "$id no longer lines up: vocals left in")
+                    KaraokeLog.event("STAGE", "$id no longer lines up: vocals left in")
                     matchedFor = null
                 }
                 continue
@@ -261,6 +279,10 @@ class KaraokeProcessor(
             misses = 0
             if (!locked || lag != result.second) {
                 Log.i(TAG, "lined up $id: offset ${result.second} frames, match ${"%.2f".format(result.first)}")
+                KaraokeLog.event(
+                    "STAGE",
+                    "lined up $id: offset ${result.second} frames, match ${"%.2f".format(result.first)}",
+                )
             }
         }
     }
