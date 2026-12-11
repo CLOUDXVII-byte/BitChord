@@ -1688,4 +1688,6 @@
     <string name="karaoke_running">מפריד באמצעות %1$s</string>
     <string name="karaoke_starting">פותח את מודל ההפרדה…</string>
     <string name="karaoke_start_failed">לא ניתן היה להפעיל את מודל ההפרדה במכשיר הזה.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

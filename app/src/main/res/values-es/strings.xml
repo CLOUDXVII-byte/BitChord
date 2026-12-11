@@ -1655,4 +1655,6 @@
     <string name="karaoke_running">Separando en %1$s</string>
     <string name="karaoke_starting">Abriendo el modelo de separación…</string>
     <string name="karaoke_start_failed">El modelo de separación no pudo iniciarse en este dispositivo.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

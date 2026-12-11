@@ -1649,4 +1649,6 @@
     <string name="karaoke_running">正在 %1$s 上分离</string>
     <string name="karaoke_starting">正在打开分离模型…</string>
     <string name="karaoke_start_failed">此设备无法启动分离模型。</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

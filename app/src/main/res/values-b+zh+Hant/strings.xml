@@ -1635,4 +1635,6 @@
     <string name="drive_folders_selected">Selected</string>
     <string name="follow_track_format">Follow track bitrate and bit precision</string>
     <string name="follow_track_format_subtitle">Keep 16-bit tracks at 16-bit and play hi-res tracks at their own sample rate and depth. Turn off to use Output precision for every track.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

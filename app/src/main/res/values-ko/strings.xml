@@ -1525,4 +1525,6 @@
     <string name="karaoke_running">%1$s에서 분리 중</string>
     <string name="karaoke_starting">분리 모델을 여는 중…</string>
     <string name="karaoke_start_failed">이 기기에서는 분리 모델을 시작할 수 없습니다.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

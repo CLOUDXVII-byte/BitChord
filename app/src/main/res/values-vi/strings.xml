@@ -1589,4 +1589,6 @@
     <string name="karaoke_running">Đang tách trên %1$s</string>
     <string name="karaoke_starting">Đang mở mô hình tách…</string>
     <string name="karaoke_start_failed">Không thể khởi động mô hình tách trên thiết bị này.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

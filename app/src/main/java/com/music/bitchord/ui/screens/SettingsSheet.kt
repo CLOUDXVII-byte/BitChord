@@ -1,5 +1,7 @@
 package com.music.bitchord.ui.screens
 
+import com.music.bitchord.playback.karaoke.KaraokeModels
+import com.music.bitchord.playback.karaoke.KaraokeStems
 import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.wear.WatchInstaller
 import android.content.Context
@@ -244,6 +246,8 @@ fun SettingsScreen(
     val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val karaokeEnabled by AppSettings.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeModel by KaraokeModels.state.collectAsStateWithLifecycle()
+    val karaokeProgress by KaraokeStems.progress.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
@@ -1023,6 +1027,28 @@ fun SettingsScreen(
                     title = karaokeTitle,
                     subtitle = buildString {
                         append(stringResource(R.string.karaoke_subtitle))
+                        // The switch alone cannot say whether the feature has
+                        // anything to work with, or whether it is working: the
+                        // model's state and the song's separation are both here,
+                        // where the listener turned it on.
+                        if (karaokeEnabled) {
+                            append("\n")
+                            append(
+                                when (val state = karaokeModel) {
+                                    KaraokeModels.State.Ready -> stringResource(R.string.karaoke_model_ready)
+                                    KaraokeModels.State.Missing -> stringResource(R.string.karaoke_model_missing)
+                                    is KaraokeModels.State.Downloading -> stringResource(
+                                        R.string.karaoke_model_downloading,
+                                        (state.fraction * 100).toInt(),
+                                    )
+                                    KaraokeModels.State.Failed -> stringResource(R.string.karaoke_model_failed)
+                                },
+                            )
+                            karaokeProgress?.let { progress ->
+                                append("\n")
+                                append(stringResource(R.string.karaoke_separating, (progress.fraction * 100).toInt()))
+                            }
+                        }
                         if (karaokeEnabled && bitPerfectReady) {
                             append("\n")
                             append(stringResource(R.string.karaoke_bit_perfect_note))
@@ -1036,6 +1062,32 @@ fun SettingsScreen(
                     },
                     onClick = { AppSettings.setKaraokeEnabled(!karaokeEnabled) },
                 )
+            }
+            if (karaokeModel !is KaraokeModels.State.Ready) {
+                val size = remember(KaraokeModels.MODEL.bytes) {
+                    Formatter.formatShortFileSize(context, KaraokeModels.MODEL.bytes)
+                }
+                row("download", "karaoke", "model", "spleeter") {
+                    SettingsRow(
+                        title = stringResource(R.string.karaoke_download_model),
+                        subtitle = when (val state = karaokeModel) {
+                            is KaraokeModels.State.Downloading -> stringResource(
+                                R.string.karaoke_model_downloading,
+                                (state.fraction * 100).toInt(),
+                            )
+                            else -> size
+                        },
+                        enabled = karaokeModel !is KaraokeModels.State.Downloading,
+                        onClick = { KaraokeModels.requestDownload() },
+                    )
+                }
+            } else {
+                row("delete", "karaoke", "model", "storage") {
+                    SettingsRow(
+                        title = stringResource(R.string.karaoke_delete_model),
+                        onClick = { KaraokeModels.delete() },
+                    )
+                }
             }
             val sleepTimerFadeOutTitle = stringResource(R.string.sleep_timer_fade_out)
             row(sleepTimerFadeOutTitle, "sleep", "timer", "fade") {

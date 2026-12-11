@@ -1678,4 +1678,6 @@
     <string name="karaoke_running">%1$s पर पृथक्करण हो रहा है</string>
     <string name="karaoke_starting">पृथक्करण मॉडल खोला जा रहा है…</string>
     <string name="karaoke_start_failed">इस डिवाइस पर पृथक्करण मॉडल शुरू नहीं हो सका।</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

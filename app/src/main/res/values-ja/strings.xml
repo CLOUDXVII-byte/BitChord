@@ -1650,4 +1650,6 @@
     <string name="karaoke_running">%1$s で分離中</string>
     <string name="karaoke_starting">分離モデルを開いています…</string>
     <string name="karaoke_start_failed">この端末では分離モデルを起動できませんでした。</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

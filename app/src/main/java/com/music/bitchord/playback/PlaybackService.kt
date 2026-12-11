@@ -8213,7 +8213,7 @@ class PlaybackService : MediaLibraryService() {
             stopKaraokeJob()
             return
         }
-        val uri = song.localUri
+        val uri = song.localUri ?: song.localPath?.let { if (it.contains("://")) it else "file://$it" }
         if (uri == null) {
             // Nothing on the device to separate: the song plays as it is.
             stopKaraokeJob()

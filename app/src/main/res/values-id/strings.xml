@@ -1649,4 +1649,6 @@
     <string name="karaoke_running">Memisahkan di %1$s</string>
     <string name="karaoke_starting">Membuka model pemisahan…</string>
     <string name="karaoke_start_failed">Model pemisahan tidak dapat dijalankan di perangkat ini.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

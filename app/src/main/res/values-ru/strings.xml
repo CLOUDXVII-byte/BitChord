@@ -1722,4 +1722,6 @@
     <string name="karaoke_running">Разделение на %1$s</string>
     <string name="karaoke_starting">Открытие модели разделения…</string>
     <string name="karaoke_start_failed">Не удалось запустить модель разделения на этом устройстве.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>

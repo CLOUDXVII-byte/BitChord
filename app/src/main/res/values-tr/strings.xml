@@ -1635,4 +1635,6 @@
     <string name="karaoke_running">%1$s üzerinde ayırma</string>
     <string name="karaoke_starting">Ayırma modeli açılıyor…</string>
     <string name="karaoke_start_failed">Ayırma modeli bu cihazda başlatılamadı.</string>
+    <string name="karaoke_model_ready">Model ready</string>
+    <string name="karaoke_separating">Separating vocals… %1$d%%</string>
 </resources>
